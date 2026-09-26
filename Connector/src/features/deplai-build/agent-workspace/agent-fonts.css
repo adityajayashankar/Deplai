@@ -1,0 +1,27 @@
+/* DeplAI Agent workspace — Anthropic Sans / Serif (variable Roman Web). */
+@font-face {
+  font-family: 'Anthropic Sans';
+  src: url('/fonts/anthropic/AnthropicSans-Roman-Web.woff2') format('woff2');
+  font-weight: 300 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Anthropic Serif';
+  src: url('/fonts/anthropic/AnthropicSerif-Roman-Web.woff2') format('woff2');
+  font-weight: 300 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+.deplai-agent-workspace {
+  --aw-font-sans: 'Anthropic Sans', 'Instrument Sans', 'Noto Sans', system-ui, sans-serif;
+  --aw-font-serif: 'Anthropic Serif', Georgia, 'Iowan Old Style', 'Palatino Linotype', 'Times New Roman', serif;
+  font-family: var(--aw-font-sans);
+}
+
+.deplai-agent-workspace .font-serif,
+.deplai-agent-workspace [data-aw-serif='true'] {
+  font-family: var(--aw-font-serif);
+}

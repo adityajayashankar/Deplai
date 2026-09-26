@@ -1542,6 +1542,7 @@ async def terraform_apply(request: TerraformApplyRequest):
         "emit": None,
         "apply_logs": [],
         "deployment_metadata": dict(request.deployment_metadata or {}),
+        "deployment_package_id": str(request.deployment_package_id or "").strip() or None,
     }
     active_terraform_applies[apply_key] = apply_ctx
     terraform_apply_results[apply_key] = {"status": "running", "result": None}

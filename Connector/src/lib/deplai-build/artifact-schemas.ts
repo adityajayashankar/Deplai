@@ -92,9 +92,10 @@ export const artifactSchemas = {
     source_type: z.enum(['NEW_PROJECT', 'IMPORT_REPOSITORY']), source_revision: revision.nullable(), state: z.enum(BUILD_STATES),
     active_worktree_id: id.nullable(), active_preview_revision: revision.nullable(), preview_id: id.nullable(), secret_scope_id: id, quota_profile_id: id,
   }).refine(v => v.source_type !== 'IMPORT_REPOSITORY' || v.source_revision !== null, 'Imported session requires a revision'),
-  'task-graph.json': object({ ...version, tasks: list(object({ id, objective: text, specialist: id, dependencies: reference,
-    read_paths: list(relativePath), write_paths: list(relativePath), required_skills: reference, required_tools: reference,
+  'task-graph.json': object({ ...version, tasks: list(object({ id, title: text.optional(), objective: text, specialist: id, dependencies: reference,
+    input_artifacts: list(relativePath).optional(), read_paths: list(relativePath), write_paths: list(relativePath), required_skills: reference, required_tools: reference,
     expected_artifacts: list(relativePath), acceptance_criteria: reference, verification_commands: list(command), rollback_boundary: relativePath,
+    parallel: z.boolean().optional(), checkpoint_required: z.boolean().optional(), runtime_changes: list(relativePath).optional(),
   })) }),
 };
 export type ArtifactName = keyof typeof artifactSchemas;

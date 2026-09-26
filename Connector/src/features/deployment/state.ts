@@ -717,8 +717,11 @@ function normalizeIacFileList(value: unknown): GeneratedIacFile[] {
     const content = String(row.content || '');
     if (!path) continue;
 
-    // Drop bulk mirrored static asset payloads from UI/session cache.
+    // Drop bulk mirrored static asset payloads and the opaque app archive from
+    // UI/session cache. Apply rehydrates app.tgz from the saved Terraform run
+    // or the durable package store.
     if (path.startsWith('terraform/site/') && path !== 'terraform/site/index.html') continue;
+    if (path.replace(/\\/g, '/').endsWith('artifacts/app.tgz')) continue;
 
     byPath.set(path, { path, content });
   }

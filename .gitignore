@@ -7,6 +7,7 @@ Agentic Layer/.env
 node_modules/
 Connector/node_modules
 admin-console/node_modules/
+Connector/.playwright-browsers/
 Connector/.pnp
 Connector/.pnp.*
 Connector/.yarn/*
@@ -23,6 +24,7 @@ admin-console/coverage/
 
 # next.js
 Connector/.next/
+Connector/.build-codebases/
 Connector/out/
 admin-console/.next/
 admin-console/out/

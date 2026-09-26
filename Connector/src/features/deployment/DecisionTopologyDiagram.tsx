@@ -4,6 +4,7 @@ import type {
   DecisionDiagramEdge,
   DecisionDiagramModel,
   DecisionDiagramNode,
+  TopologyNodeCategory,
 } from '@/features/deployment/decision-topology-diagram';
 import {
   getTopologyNodeHeight,
@@ -13,11 +14,11 @@ import {
   topologyNodePositions,
 } from '@/features/deployment/decision-topology-diagram';
 
-const LEGEND_ITEMS: Array<{ label: string; color: string }> = [
-  { label: 'Networking', color: '#58a6ff' },
-  { label: 'Compute', color: '#d29922' },
-  { label: 'Data', color: '#3fb950' },
-  { label: 'Security', color: '#f85149' },
+const CATEGORY_META: Array<{ id: TopologyNodeCategory; label: string; color: string }> = [
+  { id: 'networking', label: 'Networking', color: '#38bdf8' },
+  { id: 'compute', label: 'Compute', color: '#fbbf24' },
+  { id: 'data', label: 'Data', color: '#34d399' },
+  { id: 'security', label: 'Security', color: '#fb7185' },
 ];
 
 const FONT_DISPLAY = 'var(--font-display, "Space Grotesk", sans-serif)';
@@ -30,30 +31,31 @@ function TopologyNodeCard({ node }: { node: DecisionDiagramNode }) {
   const fill = isInternet ? TOPOLOGY_THEME.nodeFillInternet : TOPOLOGY_THEME.nodeFill;
 
   return (
-    <g transform={`translate(${node.x},${node.y})`}>
-      {/* Brutalist offset shadow — matches dw-panel hard shadow on recessed surfaces */}
+    <g transform={`translate(${node.x},${node.y})`} className="topology-node">
       <rect
-        x="3"
-        y="3"
+        x="4"
+        y="4"
         width={TOPOLOGY_NODE_WIDTH}
         height={height}
         fill="#000000"
-        opacity="0.45"
+        opacity="0.35"
       />
       <rect
         width={TOPOLOGY_NODE_WIDTH}
         height={height}
+        rx="0"
         fill={fill}
         stroke={TOPOLOGY_THEME.border}
         strokeWidth="2"
       />
-      <rect x="0" y="0" width={TOPOLOGY_NODE_WIDTH} height="3" fill={node.color} />
+      <rect width={TOPOLOGY_NODE_WIDTH} height="4" fill={node.color} />
+      <circle cx="18" cy={details.length ? 24 : height / 2} r="4" fill={node.color} opacity="0.9" />
       <text
-        x="14"
-        y={details.length ? 26 : height / 2 + 5}
+        x="30"
+        y={details.length ? 28 : height / 2 + 5}
         fill={TOPOLOGY_THEME.fg}
-        fontSize="12"
-        fontWeight="600"
+        fontSize="12.5"
+        fontWeight="650"
         style={{ fontFamily: FONT_DISPLAY }}
       >
         {node.label}
@@ -62,7 +64,7 @@ function TopologyNodeCard({ node }: { node: DecisionDiagramNode }) {
         <text
           key={`${node.id}-detail-${index}`}
           x="14"
-          y={44 + index * 14}
+          y={46 + index * 14}
           fill={TOPOLOGY_THEME.muted}
           fontSize="9.5"
           style={{ fontFamily: FONT_MONO }}
@@ -89,34 +91,46 @@ function TopologyEdge({
 
   const { path, labelX, labelY } = topologyEdgePath(from, to);
   const label = String(edge.label || '').trim();
+  const pathId = `topology-flow-${edge.from}-${edge.to}-${index}`;
 
   return (
-    <g key={`${edge.from}-${edge.to}-${index}`}>
+    <g key={pathId}>
       <path
         d={path}
         fill="none"
-        stroke={TOPOLOGY_THEME.accent}
-        strokeWidth="2"
-        markerEnd="url(#topology-flow-arrow)"
+        stroke={TOPOLOGY_THEME.accentSoft}
+        strokeWidth="6"
+        strokeLinecap="square"
       />
+      <path
+        id={pathId}
+        d={path}
+        fill="none"
+        stroke={TOPOLOGY_THEME.accent}
+        strokeWidth="2.25"
+        strokeDasharray="7 8"
+        markerEnd="url(#topology-flow-arrow)"
+      >
+        <animate attributeName="stroke-dashoffset" from="30" to="0" dur="1.6s" repeatCount="indefinite" />
+      </path>
       {label ? (
         <g>
           <rect
-            x={labelX - 36}
-            y={labelY - 9}
-            width="72"
-            height="16"
+            x={labelX - 34}
+            y={labelY - 10}
+            width={Math.max(68, label.length * 6.2)}
+            height="18"
             fill={TOPOLOGY_THEME.canvas}
             stroke={TOPOLOGY_THEME.border}
             strokeWidth="1.5"
           />
           <text
-            x={labelX}
+            x={labelX + Math.max(0, (label.length * 6.2 - 68) / 2)}
             y={labelY + 3}
             textAnchor="middle"
             fill={TOPOLOGY_THEME.accent}
-            fontSize="8.5"
-            letterSpacing="0.06em"
+            fontSize="9"
+            letterSpacing="0.04em"
             style={{ fontFamily: FONT_MONO }}
           >
             {label}
@@ -131,6 +145,9 @@ export function DecisionTopologyDiagram({ model }: { model: DecisionDiagramModel
   const positions = topologyNodePositions(model.nodes);
   const uniqueNodes = Array.from(new Map(model.nodes.map((node) => [node.id, node])).values());
   const canvasHeight = model.canvasHeight;
+  const activeCategories = new Set(uniqueNodes.map((node) => node.category));
+  const legend = CATEGORY_META.filter((item) => activeCategories.has(item.id));
+  const region = String(model.awsRegion || '').toUpperCase();
 
   return (
     <svg
@@ -138,73 +155,126 @@ export function DecisionTopologyDiagram({ model }: { model: DecisionDiagramModel
       className="w-full"
       style={{ background: TOPOLOGY_THEME.canvas }}
       role="img"
-      aria-label="AWS deployment topology diagram"
+      aria-label={`${model.planLabel || 'AWS'} deployment topology`}
     >
       <defs>
-        <marker id="topology-flow-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
-          <polygon points="0 0, 8 3, 0 6" fill={TOPOLOGY_THEME.accent} />
+        <linearGradient id="topology-canvas-wash" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#0b1220" />
+          <stop offset="55%" stopColor="#0f172a" />
+          <stop offset="100%" stopColor="#082f49" stopOpacity="0.55" />
+        </linearGradient>
+        <radialGradient id="topology-glow" cx="70%" cy="20%" r="55%">
+          <stop offset="0%" stopColor={TOPOLOGY_THEME.canvasGlow} />
+          <stop offset="100%" stopColor="transparent" />
+        </radialGradient>
+        <marker id="topology-flow-arrow" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto">
+          <polygon points="0 0, 9 3.5, 0 7" fill={TOPOLOGY_THEME.accent} />
         </marker>
-        <pattern id="topology-grid" width="24" height="24" patternUnits="userSpaceOnUse">
-          <path d="M 24 0 L 0 0 0 24" fill="none" stroke={TOPOLOGY_THEME.grid} strokeWidth="1" />
+        <pattern id="topology-grid" width="28" height="28" patternUnits="userSpaceOnUse">
+          <path d="M 28 0 L 0 0 0 28" fill="none" stroke={TOPOLOGY_THEME.grid} strokeWidth="1" />
         </pattern>
       </defs>
 
+      <rect x="0" y="0" width="980" height={canvasHeight} fill="url(#topology-canvas-wash)" />
+      <rect x="0" y="0" width="980" height={canvasHeight} fill="url(#topology-glow)" />
       <rect x="0" y="0" width="980" height={canvasHeight} fill="url(#topology-grid)" />
+
+      <g transform="translate(28, 22)">
+        <rect width="3" height="28" fill={TOPOLOGY_THEME.accent} />
+        <text x="14" y="12" fill={TOPOLOGY_THEME.muted} fontSize="9" letterSpacing="0.18em" style={{ fontFamily: FONT_MONO }}>
+          LIVE PLAN
+        </text>
+        <text x="14" y="30" fill={TOPOLOGY_THEME.fg} fontSize="16" fontWeight="650" style={{ fontFamily: FONT_DISPLAY }}>
+          {model.title || model.planLabel || 'Architecture'}
+        </text>
+      </g>
+      <text
+        x="952"
+        y="34"
+        textAnchor="end"
+        fill={TOPOLOGY_THEME.muted}
+        fontSize="10"
+        letterSpacing="0.12em"
+        style={{ fontFamily: FONT_MONO }}
+      >
+        {region || 'REGION'}
+      </text>
+
+      {model.layout === 'edge' ? (
+        <g>
+          <rect
+            x="300"
+            y="96"
+            width="520"
+            height="180"
+            fill={TOPOLOGY_THEME.edgeLane}
+            stroke={TOPOLOGY_THEME.borderSoft}
+            strokeWidth="1.5"
+            strokeDasharray="5 4"
+          />
+          <text x="320" y="118" fill={TOPOLOGY_THEME.fgSoft} fontSize="10" letterSpacing="0.16em" style={{ fontFamily: FONT_MONO }}>
+            EDGE DELIVERY
+          </text>
+          <text x="320" y="136" fill={TOPOLOGY_THEME.faint} fontSize="9" style={{ fontFamily: FONT_MONO }}>
+            CloudFront in front of an S3 origin — no VPC compute
+          </text>
+        </g>
+      ) : null}
 
       {model.hasVpcBoundary ? (
         <>
           <rect
             x="190"
-            y="48"
+            y="72"
             width="740"
-            height={model.hasPrivateTier ? 420 : 260}
-            fill="rgba(255,255,255,0.02)"
+            height={model.hasPrivateTier ? 430 : 270}
+            fill={TOPOLOGY_THEME.vpcFill}
             stroke={TOPOLOGY_THEME.border}
             strokeWidth="2"
           />
           <text
             x="214"
-            y="76"
+            y="98"
             fill={TOPOLOGY_THEME.fgSoft}
-            fontSize="10"
-            letterSpacing="0.16em"
+            fontSize="11"
+            letterSpacing="0.14em"
             style={{ fontFamily: FONT_MONO }}
           >
-            VPC · {String(model.awsRegion).toUpperCase()}
+            VPC · {region}
           </text>
           <rect
             x="220"
-            y="100"
+            y="116"
             width="680"
-            height={model.hasPrivateTier ? 170 : 180}
-            fill="rgba(255,255,255,0.015)"
+            height={model.hasPrivateTier ? 168 : 190}
+            fill={TOPOLOGY_THEME.publicFill}
             stroke={TOPOLOGY_THEME.borderSoft}
             strokeWidth="1.5"
             strokeDasharray="6 4"
           />
-          <text x="240" y="120" fill={TOPOLOGY_THEME.muted} fontSize="9.5" letterSpacing="0.18em" style={{ fontFamily: FONT_MONO }}>
+          <text x="240" y="138" fill={TOPOLOGY_THEME.fgSoft} fontSize="10" letterSpacing="0.16em" style={{ fontFamily: FONT_MONO }}>
             PUBLIC SUBNET
           </text>
-          <text x="240" y="136" fill={TOPOLOGY_THEME.faint} fontSize="8.5" style={{ fontFamily: FONT_MONO }}>
-            Internet-facing · inbound allowed
+          <text x="240" y="154" fill={TOPOLOGY_THEME.faint} fontSize="9" style={{ fontFamily: FONT_MONO }}>
+            Internet-facing entry · load balancer or Elastic IP
           </text>
           {model.hasPrivateTier ? (
             <>
               <rect
                 x="220"
-                y="292"
+                y="308"
                 width="680"
-                height="150"
-                fill="rgba(255,255,255,0.01)"
+                height="160"
+                fill={TOPOLOGY_THEME.privateFill}
                 stroke={TOPOLOGY_THEME.borderSoft}
                 strokeWidth="1.5"
                 strokeDasharray="6 4"
               />
-              <text x="240" y="312" fill={TOPOLOGY_THEME.muted} fontSize="9.5" letterSpacing="0.18em" style={{ fontFamily: FONT_MONO }}>
+              <text x="240" y="330" fill={TOPOLOGY_THEME.fgSoft} fontSize="10" letterSpacing="0.16em" style={{ fontFamily: FONT_MONO }}>
                 PRIVATE SUBNET{model.hasMultiAz ? ' · MULTI-AZ' : ''}
               </text>
-              <text x="240" y="328" fill={TOPOLOGY_THEME.faint} fontSize="8.5" style={{ fontFamily: FONT_MONO }}>
-                Internal only · no direct inbound
+              <text x="240" y="346" fill={TOPOLOGY_THEME.faint} fontSize="9" style={{ fontFamily: FONT_MONO }}>
+                Datastores stay internal · no direct inbound
               </text>
             </>
           ) : null}
@@ -219,16 +289,16 @@ export function DecisionTopologyDiagram({ model }: { model: DecisionDiagramModel
         <TopologyNodeCard key={node.id} node={node} />
       ))}
 
-      <g transform={`translate(214, ${canvasHeight - 34})`}>
-        <text fill={TOPOLOGY_THEME.faint} fontSize="8.5" letterSpacing="0.14em" style={{ fontFamily: FONT_MONO }}>
+      <g transform={`translate(28, ${canvasHeight - 36})`}>
+        <text fill={TOPOLOGY_THEME.faint} fontSize="9" letterSpacing="0.14em" style={{ fontFamily: FONT_MONO }}>
           LEGEND
         </text>
-        {LEGEND_ITEMS.map((item, index) => {
-          const x = 72 + index * 118;
+        {legend.map((item, index) => {
+          const x = 72 + index * 126;
           return (
-            <g key={item.label} transform={`translate(${x}, 0)`}>
-              <rect x="-2" y="0" width="8" height="8" fill={item.color} stroke={TOPOLOGY_THEME.border} strokeWidth="1" />
-              <text x="12" y="7" fill={TOPOLOGY_THEME.muted} fontSize="8.5" style={{ fontFamily: FONT_MONO }}>
+            <g key={item.id} transform={`translate(${x}, 0)`}>
+              <rect width="10" height="10" fill={item.color} stroke={TOPOLOGY_THEME.border} strokeWidth="1" />
+              <text x="16" y="9" fill={TOPOLOGY_THEME.muted} fontSize="9.5" style={{ fontFamily: FONT_MONO }}>
                 {item.label}
               </text>
             </g>

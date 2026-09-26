@@ -92,10 +92,16 @@ export type CanonicalErrorCode =
 
 export type ChatRole = 'system' | 'user' | 'assistant' | 'tool';
 
+export interface ChatImage {
+  mediaType: 'image/png';
+  base64: string;
+}
+
 export interface ChatMessage {
   reasoningDetails?: unknown[];
   role: ChatRole;
   content: string;
+  images?: ChatImage[];
   name?: string;
   toolCallId?: string;
   toolCalls?: Array<{ id: string; name: string; arguments: string }>;

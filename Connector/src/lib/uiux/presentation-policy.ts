@@ -48,6 +48,9 @@ function checkCss(css: string): string | null {
 const layoutTags = new Set(['div', 'span', 'section', 'main', 'article', 'header', 'footer', 'aside', 'nav']);
 const forbiddenTags = new Set(['script', 'iframe', 'object', 'embed', 'base', 'style', 'link', 'meta']);
 
+/** Hide/disable utilities and arbitrary values that conceal or disable controls. */
+const DANGEROUS_CLASS = /(?:^|[\s:])(?:hidden|invisible|collapse|opacity-0|pointer-events-none)(?:\s|$)|\[(?:[^\]]*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)|pointer-events\s*:\s*none|opacity\s*:\s*0)[^\]]*)\]/i;
+
 function staticStyle(initializer: ts.JsxAttributeValue | undefined): boolean {
   if (!initializer || !ts.isJsxExpression(initializer) || !initializer.expression || !ts.isObjectLiteralExpression(initializer.expression)) return false;
   return initializer.expression.properties.every(property => {
@@ -63,6 +66,30 @@ function classLiteral(initializer: ts.JsxAttributeValue | undefined): string | u
   if (initializer && ts.isStringLiteral(initializer)) return initializer.text;
   if (initializer && ts.isJsxExpression(initializer) && initializer.expression && ts.isStringLiteral(initializer.expression)) return initializer.expression.text;
   return undefined;
+}
+
+function collectStaticClassNames(source: ts.SourceFile): string[] {
+  const values: string[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isJsxAttribute(node) && node.name.getText(source) === 'className') {
+      const text = classLiteral(node.initializer);
+      if (text !== undefined) values.push(text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return values;
+}
+
+function dangerousClassTokens(className: string): string[] {
+  return className.split(/\s+/).map(token => token.trim()).filter(token => token && DANGEROUS_CLASS.test(token));
+}
+
+function introducedDangerousClasses(before: ts.SourceFile, after: ts.SourceFile): string | null {
+  const beforeDangerous = new Set(collectStaticClassNames(before).flatMap(dangerousClassTokens));
+  const afterDangerous = collectStaticClassNames(after).flatMap(dangerousClassTokens);
+  const introduced = afterDangerous.filter(token => !beforeDangerous.has(token));
+  return introduced.length ? 'Classes that hide controls or disable interaction require manual review.' : null;
 }
 
 /** Preserve all non-presentation AST structure, including dynamic JSX expressions. */
@@ -86,10 +113,8 @@ function fingerprint(source: ts.SourceFile): string {
         if (native && ts.isJsxAttribute(attr)) {
           const name = attr.name.getText(source);
           const className = name === 'className' ? classLiteral(attr.initializer) : undefined;
-          if (className !== undefined) {
-            if (/(?:^|[\s:])(?:hidden|invisible|collapse|opacity-0|pointer-events-none)(?:\s|$)|\[[^\]]*\]/i.test(className)) throw new Error('Classes that hide controls or arbitrary CSS values require manual review.');
-            continue;
-          }
+          // Static className is presentation (including Tailwind color/spacing arbitrary values).
+          if (className !== undefined) continue;
           if (name === 'style' && staticStyle(attr.initializer)) continue;
           if (name === 'dangerouslySetInnerHTML') throw new Error('Raw HTML injection is not supported.');
         }
@@ -147,7 +172,11 @@ export function validatePresentationChanges(changes: PresentationChange[]): Pres
         if (diagnostics.length) throw new Error('Source contains a syntax error.');
         return file;
       };
-      if (fingerprint(parse(before)) !== fingerprint(parse(after))) conflicts.push(`${path}: business logic, component contracts, dynamic expressions, or interactive structure changed.`);
+      const beforeAst = parse(before);
+      const afterAst = parse(after);
+      if (fingerprint(beforeAst) !== fingerprint(afterAst)) conflicts.push(`${path}: business logic, component contracts, dynamic expressions, or interactive structure changed.`);
+      const dangerous = introducedDangerousClasses(beforeAst, afterAst);
+      if (dangerous) conflicts.push(`${path}: ${dangerous}`);
     } catch (error) {
       conflicts.push(`${path}: ${error instanceof Error ? error.message : 'Source could not be checked.'}`);
     }

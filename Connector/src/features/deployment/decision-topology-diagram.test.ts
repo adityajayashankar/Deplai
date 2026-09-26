@@ -43,12 +43,13 @@ test('componentDetails is exported for planning summaries', () => {
 test('buildDecisionArchitectureDiagram places tiers with labeled edges', () => {
   const model = buildDecisionArchitectureDiagram(sampleDecision(), 'eu-north-1');
   assert.equal(model.hasPrivateTier, true);
+  assert.equal(model.layout, 'vpc');
   assert.equal(model.nodes.some((node) => node.id === 'internet'), true);
   assert.equal(model.nodes.some((node) => node.tier === 'public' && node.label === 'EC2'), true);
   assert.equal(model.nodes.some((node) => node.tier === 'private' && node.label === 'RDS'), true);
 
   const internetToEip = model.edges.find((edge) => edge.from === 'internet');
-  assert.equal(internetToEip?.label, 'Inbound TCP');
+  assert.equal(internetToEip?.label, 'TCP');
 
   const ec2ToRds = model.edges.find((edge) => edge.from === 'ec2' && edge.to === 'rds');
   assert.equal(ec2ToRds?.label, 'SQL');
@@ -69,6 +70,39 @@ test('describeTopologyFlows returns labeled traffic paths', () => {
   const flows = describeTopologyFlows(model);
   assert.ok(flows.some((line) => line.includes('Elastic IP') && line.includes('EC2')));
   assert.ok(flows.some((line) => line.includes('EC2') && line.includes('RDS') && line.includes('SQL')));
+});
+
+test('ECS and static plans render distinct topologies', () => {
+  const ecs = buildDecisionArchitectureDiagram({
+    region: 'eu-west-1',
+    components: ['vpc', 'alb', 'ecs', 'rds'],
+    deploy_sequence: ['vpc', 'alb', 'ecs', 'rds'],
+    stack_config: {
+      ecs: { cpu: 512, memory: 1024, desired_count: 2, app_port: 8080 },
+      rds: { engine: 'postgres' },
+    },
+    outputs_to_capture: [],
+    consultant_notes: [],
+  }, 'eu-west-1', 'eu-north-1', { planId: 'ecs_fargate', planLabel: 'ECS Fargate' });
+  assert.equal(ecs.layout, 'vpc');
+  assert.equal(ecs.planId, 'ecs_fargate');
+  assert.ok(ecs.nodes.some((node) => node.label === 'ECS Fargate'));
+  assert.ok(ecs.nodes.some((node) => node.label === 'Application Load Balancer'));
+  assert.ok(!ecs.nodes.some((node) => node.label === 'EC2'));
+
+  const staticSite = buildDecisionArchitectureDiagram({
+    region: 'us-east-1',
+    components: ['s3_cloudfront'],
+    deploy_sequence: ['s3_cloudfront'],
+    stack_config: { s3_cloudfront: { price_class: 'PriceClass_100' } },
+    outputs_to_capture: [],
+    consultant_notes: [],
+  }, 'us-east-1', 'eu-north-1', { planId: 's3_cloudfront', planLabel: 'Static site' });
+  assert.equal(staticSite.layout, 'edge');
+  assert.equal(staticSite.hasVpcBoundary, false);
+  assert.ok(staticSite.nodes.some((node) => node.label === 'CloudFront'));
+  assert.ok(staticSite.nodes.some((node) => node.label === 'S3 origin'));
+  assert.ok(!staticSite.nodes.some((node) => node.label === 'EC2'));
 });
 
 test('topologyEdgePath routes cross-tier edges orthogonally', () => {

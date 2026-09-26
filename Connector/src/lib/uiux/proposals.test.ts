@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { verifyProposal, proposalPatch } from './proposals';
+import { verifyProposal, proposalPatch, canCreateReviewPullRequest } from './proposals';
 import type { Snapshot } from './snapshots';
 import type { UiuxRun } from '@/features/customization/uiux-workspace-types';
 import { validatePresentationChanges } from './presentation-policy';
@@ -15,6 +15,15 @@ test('accepts a styling proposal against the trusted source; rejects forged base
   assert.equal(verifyProposal(snapshot, forged).status, 'blocked');
   assert.equal(verifyProposal(snapshot, { ...proposal(), source_sha: 'c'.repeat(40) }).status, 'blocked');
   assert.equal(verifyProposal(snapshot, { ...proposal(), changes: [] }).status, 'blocked');
+});
+test('manual-review conflicts can open a draft PR while forged baselines cannot', () => {
+  const reviewOnly = {
+    ...proposal(),
+    status: 'blocked' as const,
+    conflicts: ['src/App.tsx: Classes that hide controls or disable interaction require manual review.'],
+  };
+  assert.equal(canCreateReviewPullRequest(reviewOnly), true);
+  assert.equal(canCreateReviewPullRequest(verifyProposal(snapshot, { ...proposal(), source_sha: 'c'.repeat(40) })), false);
 });
 test('patch preserves missing final newlines', () => {
   const patch = proposalPatch(proposal());

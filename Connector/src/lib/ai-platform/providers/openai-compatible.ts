@@ -210,7 +210,12 @@ export class OpenAICompatibleAdapter implements AIProviderAdapter {
       model: input.model,
       messages: input.messages.map((message) => ({
         role: message.role === 'tool' ? 'tool' : message.role,
-        content: message.content,
+        content: message.images?.length
+          ? [
+            { type: 'text', text: message.content },
+            ...message.images.map((image) => ({ type: 'image_url', image_url: { url: `data:${image.mediaType};base64,${image.base64}` } })),
+          ]
+          : message.content,
         ...(message.reasoningDetails ? { reasoning_details: message.reasoningDetails } : {}),
         ...(message.toolCallId ? { tool_call_id: message.toolCallId } : {}),
         ...(message.toolCalls?.length ? { tool_calls: message.toolCalls.map((call) => ({ id: call.id, type: 'function', function: { name: call.name, arguments: call.arguments } })) } : {}),
@@ -246,7 +251,19 @@ export class OpenAICompatibleAdapter implements AIProviderAdapter {
       signal: input.signal ?? AbortSignal.timeout(platformTimeoutMs()),
     });
     const choices = Array.isArray(data.choices) ? data.choices : [];
-    const message = ((choices[0] as Record<string, unknown> | undefined)?.message || {}) as Record<string, unknown>;
+    const choice = choices[0] as { finish_reason?: string; message?: Record<string, unknown> } | undefined;
+    const finishReason = typeof choice?.finish_reason === 'string' && choice.finish_reason ? choice.finish_reason : null;
+    const normalizedFinish = finishReason?.trim().toLowerCase() ?? '';
+    const lengthTruncated = normalizedFinish === 'length' || normalizedFinish === 'max_tokens';
+    if (!choice || typeof choice !== 'object') {
+      throw new AiPlatformError('PROVIDER_UNAVAILABLE', `${this.definition.displayName} returned an empty response`, {
+        status: 502,
+        providerId: this.definition.id,
+        retryable: true,
+        detail: { emptyResponse: true, finishReason: null },
+      });
+    }
+    const message = (choice.message || {}) as Record<string, unknown>;
     const toolCalls = Array.isArray(message.tool_calls)
       ? message.tool_calls.map((call) => {
           const row = call as { id?: string; function?: { name?: string; arguments?: string } };
@@ -256,18 +273,17 @@ export class OpenAICompatibleAdapter implements AIProviderAdapter {
     const usage = usageFromOpenAi(data);
     usage.toolCalls = toolCalls.length;
     const text = typeof message.content === 'string' ? message.content : '';
-    // A 2xx response without either text or a tool call is not a completed
-    // generation. Treat it as a transient upstream failure so the gateway can
-    // apply its bounded retry and quota policy instead of sending an empty
-    // answer to downstream workflows.
-    if (!text.trim() && toolCalls.length === 0) {
+    // A 2xx response without text or a tool call is not a completed generation,
+    // except when the provider explicitly stopped for length. That truncation
+    // must reach the caller so it can continue, even if the visible body is empty.
+    if (!text.trim() && toolCalls.length === 0 && !lengthTruncated) {
       throw new AiPlatformError('PROVIDER_UNAVAILABLE', `${this.definition.displayName} returned an empty response`, {
         status: 502,
         providerId: this.definition.id,
         retryable: true,
         detail: {
           emptyResponse: true,
-          finishReason: String((choices[0] as { finish_reason?: string } | undefined)?.finish_reason || '') || null,
+          finishReason,
         },
       });
     }
@@ -275,7 +291,7 @@ export class OpenAICompatibleAdapter implements AIProviderAdapter {
       text,
       reasoningDetails: Array.isArray(message.reasoning_details) ? message.reasoning_details : undefined,
       toolCalls,
-      finishReason: String((choices[0] as { finish_reason?: string } | undefined)?.finish_reason || '') || null,
+      finishReason,
       usage,
       providerRequestId: typeof data.id === 'string' ? data.id : null,
     };

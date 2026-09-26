@@ -77,7 +77,7 @@ def validate(manifest):
     if limits['idle_seconds'] > limits['lifetime_seconds'] or limits['startup_seconds'] > limits['lifetime_seconds'] or limits['memory_mb'] < 512 or limits['disk_mb'] < 64 or limits['pids'] < 64:
         raise PreviewError('CONTRACT_INVALID')
     services, resources = manifest['services'], manifest['resources']
-    if not isinstance(services, list) or not 1 <= len(services) <= 2 or not isinstance(resources, list) or len(resources) > 1:
+    if not isinstance(services, list) or not 1 <= len(services) <= 8 or not isinstance(resources, list) or len(resources) > 8:
         raise PreviewError('CONTRACT_INVALID')
     if len(services) + len(resources) > limits['runtime_resources']:
         raise PreviewError('RESOURCE_LIMIT_EXCEEDED')
@@ -85,23 +85,35 @@ def validate(manifest):
     for service in services:
         fields(service, ['id', 'role', 'framework', 'directory', 'install', 'start', 'migration', 'port', 'health_path', 'environment_keys'])
         identifier(service['id']); relative(service['directory'])
-        integer(service['port'], 1024, 65535)
-        if service['port'] in (5432, 18080):
+        if service['port'] is not None:
+            integer(service['port'], 1024, 65535)
+            if service['port'] in (5432, 6379, 18080, 27017):
+                raise PreviewError('CONTRACT_INVALID')
+            if service['port'] in ports:
+                raise PreviewError('CONTRACT_INVALID')
+            ports.add(service['port'])
+        elif service['role'] in ('frontend', 'backend'):
             raise PreviewError('CONTRACT_INVALID')
         if not isinstance(service['role'], str) or not isinstance(service['framework'], str):
             raise PreviewError('CONTRACT_INVALID')
-        if service['id'] in seen or service['role'] in roles or service['port'] in ports:
+        if service['id'] in seen:
             raise PreviewError('CONTRACT_INVALID')
-        seen.add(service['id']); roles.add(service['role']); ports.add(service['port'])
-        supported = {'frontend': ['react-vite', 'next'], 'backend': ['node', 'fastapi']}
+        if service['role'] in ('frontend', 'backend') and service['role'] in roles:
+            raise PreviewError('CONTRACT_INVALID')
+        seen.add(service['id']); roles.add(service['role'])
+        supported = {
+            'frontend': ['react-vite', 'next'],
+            'backend': ['node', 'fastapi'],
+            'worker': ['node', 'python', 'generic', 'bullmq', 'celery'],
+            'scheduler': ['node', 'python', 'generic'],
+        }
         if service['framework'] not in supported.get(service['role'], []):
             raise PreviewError('CONTRACT_INVALID')
-        integer(service['port'], 1024, 65535)
         for key in ['install', 'start']:
             command(service[key])
         if service['migration'] is not None:
             command(service['migration'])
-        if not isinstance(service['health_path'], str) or not re.fullmatch(r'/[a-zA-Z0-9/_-]*', service['health_path']):
+        if service['health_path'] is not None and (not isinstance(service['health_path'], str) or not re.fullmatch(r'/[a-zA-Z0-9/_-]*', service['health_path'])):
             raise PreviewError('CONTRACT_INVALID')
         keys = service['environment_keys']
         if not isinstance(keys, list) or len(keys) > 100 or any(not isinstance(key, str) or not re.fullmatch(r'[A-Z][A-Z0-9_]{0,127}', key) for key in keys) or len(set(keys)) != len(keys):
@@ -111,6 +123,7 @@ def validate(manifest):
     for resource in resources:
         fields(resource, ['id', 'kind'])
         identifier(resource['id'])
-        if resource['kind'] != 'postgres' or resource['id'] in seen:
+        if resource['kind'] not in ('postgres', 'redis', 'mongodb', 's3', 'rabbitmq', 'kafka', 'search', 'vector') or resource['id'] in seen:
             raise PreviewError('CONTRACT_INVALID')
+        seen.add(resource['id'])
     return manifest

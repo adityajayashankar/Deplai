@@ -6,7 +6,7 @@ import { denyUnlessPlanFeature } from '@/lib/billing/plan-access-guard';
 import { getOrganizationPolicy } from '@/lib/ai-platform/policies';
 import { GET as listProjects } from '@/app/api/projects/route';
 import { editorPath, loadSnapshotFile, readState, saveState, snapshotRepository, UiuxError, type Snapshot } from '@/lib/uiux/snapshots';
-import { proposalPatch, verifyProposal } from '@/lib/uiux/proposals';
+import { proposalPatch, verifyProposal, canCreateReviewPullRequest } from '@/lib/uiux/proposals';
 import { applyUiuxChanges, createUiuxPullRequest, UiuxPullRequestError } from '@/lib/uiux/pull-request';
 import { settleProductUsage } from '@/lib/billing/product-usage';
 import { isAllowedBrowserOrigin } from '@/lib/agentic-websocket';
@@ -194,8 +194,16 @@ async function handle(request: NextRequest, context: Context) {
         }
         return NextResponse.json({ ...run, usage_charge: usageCharge });
       }
-      if (run.status !== 'completed') throw new UiuxError('Only verified completed changes can be exported or published.', 409);
-      if (segments[2] === 'patch' && segments.length === 3 && request.method === 'GET') return new Response(proposalPatch(run), { headers: { 'Content-Type': 'text/x-diff; charset=utf-8', 'Content-Disposition': `attachment; filename="uiux-${runId}.patch"` } });
+      if (run.status !== 'completed' && !(segments[2] === 'pr' && canCreateReviewPullRequest(run))) {
+        throw new UiuxError('Only verified completed changes can be exported or published.', 409);
+      }
+      if (segments[2] === 'apply' && run.status !== 'completed') {
+        throw new UiuxError('Only verified completed changes can be applied directly to the branch.', 409);
+      }
+      if (segments[2] === 'patch' && segments.length === 3 && request.method === 'GET') {
+        if (run.status !== 'completed') throw new UiuxError('Only verified completed changes can be exported or published.', 409);
+        return new Response(proposalPatch(run), { headers: { 'Content-Type': 'text/x-diff; charset=utf-8', 'Content-Disposition': `attachment; filename="uiux-${runId}.patch"` } });
+      }
       if (segments[2] === 'pr' && segments.length === 3 && request.method === 'POST') {
         const result = await createUiuxPullRequest(verifiedSnapshot, run);
         await saveState(userId, projectId, runId, { ...saved, pr_url: result.url });

@@ -36,6 +36,14 @@ The Phase 4 internal service adapter requires trusted scoped run authorization;
 there is no public Build analysis execution endpoint. See
 [semantic analyst integration](../deplai-build/SEMANTIC_ANALYST.md).
 
+Build agent turns (`product=deplai-build`, `stage=agent_runtime`) use the same
+GLM-5.3 rule through an injected gateway model. The dispatched `max_tokens`
+is the minimum of the task request, `DEPLAI_MODEL_MAX_OUTPUT_TOKENS` (default
+32,768), and the provider `max_completion_tokens`. A missing provider limit
+uses 16,384 and records `fallback`. Tool permissions are enforced
+in the Build agent runtime, not by the provider. There is no public agent
+execution endpoint. See [agent runtime](../deplai-build/AGENT_RUNTIME.md).
+
 Security cooldowns honor valid provider `Retry-After` and `X-RateLimit-Reset` timestamps (using the longer wait when both are present). A provider limit without a usable hint receives a 15-second local backoff, not an assumed one-hour account outage. Local reservation rejections never renew cooldowns. Persisted cooldowns record `provider_hint` or `local_backoff`; API errors distinguish provider responses, local RPM throttles, and replay of stored cooldowns. Older cooldowns without provenance remain `legacy_unknown` until they expire; they are not silently cleared. The free router still owns model selection, and actual provider limits remain enforced.
 
 ## Metering (do not put in client docs)

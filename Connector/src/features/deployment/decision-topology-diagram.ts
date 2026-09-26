@@ -30,6 +30,10 @@ export type DecisionDiagramModel = {
   hasMultiAz: boolean;
   hasPrivateTier: boolean;
   canvasHeight: number;
+  layout: 'vpc' | 'edge';
+  planId: string;
+  planLabel: string;
+  title: string;
 };
 
 export const TOPOLOGY_NODE_WIDTH = 140;
@@ -232,7 +236,7 @@ export function componentDetails(component: string, stackConfig: Record<string, 
 }
 
 export function getTopologyNodeHeight(node: DecisionDiagramNode): number {
-  return 48 + Math.min(2, node.details.length) * 14;
+  return 52 + Math.min(2, node.details.length) * 14;
 }
 
 function isBoundaryOnlyComponent(component: string): boolean {
@@ -250,18 +254,19 @@ function edgeLabelFor(fromComponent: string, toComponent: string): string {
   const to = String(toComponent || '').toLowerCase();
 
   if (from === 'internet') {
-    if (to === 'alb') return 'Inbound HTTP';
-    if (to === 'eip') return 'Inbound TCP';
-    if (to === 'ec2' || to === 'ecs') return 'Direct access';
-    if (to === 's3_cloudfront') return 'HTTPS';
+    if (to === 'alb') return 'HTTPS';
+    if (to === 'eip') return 'TCP';
+    if (to === 'ec2' || to === 'ecs') return 'Direct';
+    if (to === 's3_cloudfront' || to === 'cloudfront') return 'HTTPS';
     return 'Traffic';
   }
 
   if (from === 'alb' && (to === 'ec2' || to === 'ecs')) return 'HTTP';
-  if (from === 'eip' && (to === 'ec2' || to === 'ecs')) return 'TCP';
+  if (from === 'eip' && (to === 'ec2' || to === 'ecs')) return 'Forward';
   if ((from === 'ec2' || from === 'ecs') && to === 'rds') return 'SQL';
   if ((from === 'ec2' || from === 'ecs') && (to === 'elasticache' || to === 'redis')) return 'Cache';
-  if (from === 'rds' && to.includes('replica')) return 'Replication';
+  if (from === 's3_cloudfront' && to === 's3_origin') return 'Origin';
+  if (from === 'rds' && to.includes('replica')) return 'Replica';
 
   return '';
 }
@@ -287,6 +292,12 @@ function buildMeaningfulEdges(
     const label = edgeLabelFor(fromComponent, toComponent);
     edges.push({ from: fromId, to: toId, label });
   };
+
+  if (has('s3_cloudfront')) {
+    push('internet', id('s3_cloudfront'), 'internet', 's3_cloudfront');
+    if (has('s3_origin')) push(id('s3_cloudfront'), id('s3_origin'), 's3_cloudfront', 's3_origin');
+    return edges;
+  }
 
   const frontDoor = has('alb') ? 'alb' : has('eip') ? 'eip' : has('ec2') ? 'ec2' : has('ecs') ? 'ecs' : components[0] || '';
   if (frontDoor) push('internet', id(frontDoor), 'internet', frontDoor);
@@ -326,10 +337,29 @@ function centerRowStart(count: number, nodeWidth: number, gap: number, subnetLef
   return subnetLeft + Math.max(0, (subnetWidth - totalWidth) / 2);
 }
 
+function inferPlanMeta(
+  components: string[],
+  options?: { planId?: string; planLabel?: string },
+): { planId: string; planLabel: string; layout: 'vpc' | 'edge'; title: string } {
+  const explicit = String(options?.planId || '').trim().toLowerCase();
+  const hasStatic = components.includes('s3_cloudfront');
+  const hasEcs = components.includes('ecs');
+  const planId = explicit || (hasStatic ? 's3_cloudfront' : hasEcs ? 'ecs_fargate' : 'ec2');
+  const planLabel = String(options?.planLabel || '').trim()
+    || (planId === 's3_cloudfront' ? 'Static site' : planId === 'ecs_fargate' ? 'ECS Fargate' : 'EC2 app');
+  const layout: 'vpc' | 'edge' = planId === 's3_cloudfront' || hasStatic ? 'edge' : 'vpc';
+  const extras = components.filter((item) => !['vpc', 's3_cloudfront', 'ec2', 'ecs', 'alb', 'eip'].includes(item));
+  const title = extras.length
+    ? `${planLabel} · ${extras.map((item) => topologyComponentLabel(item)).join(' · ')}`
+    : planLabel;
+  return { planId, planLabel, layout, title };
+}
+
 export function buildDecisionArchitectureDiagram(
   decision: InfraConsultantDecision | null | undefined,
   awsRegion: string,
   defaultRegion = 'eu-north-1',
+  options?: { planId?: string; planLabel?: string },
 ): DecisionDiagramModel {
   const components = normalizeDecisionComponents(decision);
   const deploySequence = normalizeDecisionSequence(decision);
@@ -346,6 +376,12 @@ export function buildDecisionArchitectureDiagram(
   const rds = stackConfig.rds && typeof stackConfig.rds === 'object' ? stackConfig.rds as Record<string, unknown> : {};
   const hasMultiAz = Boolean(rds.multi_az);
   const visibleComponents = orderedComponents.filter((component) => !isBoundaryOnlyComponent(component));
+  const planMeta = inferPlanMeta(visibleComponents, options);
+
+  if (planMeta.layout === 'edge') {
+    return buildEdgeCdnDiagram(visibleComponents, stackConfig, awsRegion, defaultRegion, planMeta, hasMultiAz);
+  }
+
   const hasVpcBoundary = orderedComponents.includes('vpc') || visibleComponents.length > 0;
   const publicRank = (component: string) => {
     const key = String(component || '').toLowerCase();
@@ -363,9 +399,9 @@ export function buildDecisionArchitectureDiagram(
 
   const SUBNET_LEFT = 220;
   const SUBNET_WIDTH = 680;
-  const NODE_GAP = 24;
-  const PUBLIC_ROW_Y = 156;
-  const PRIVATE_ROW_Y = 348;
+  const NODE_GAP = 28;
+  const PUBLIC_ROW_Y = 168;
+  const PRIVATE_ROW_Y = 360;
   const NODE_WIDTH = TOPOLOGY_NODE_WIDTH;
 
   const nodes: DecisionDiagramNode[] = [];
@@ -395,18 +431,18 @@ export function buildDecisionArchitectureDiagram(
       category: 'networking',
       tier: 'public',
       details: componentDetails(publicComponents[0], stackConfig),
-    }) / 2 - 24
+    }) / 2 - 28
     : 210;
 
   pushNode({
     id: 'internet',
     label: 'Internet',
-    x: 48,
+    x: 40,
     y: internetY,
-    color: '#a1a1aa',
+    color: '#64748b',
     category: 'networking',
     tier: 'internet',
-    details: ['Public traffic'],
+    details: ['Users & clients'],
   });
 
   const placeRow = (items: string[], startY: number, tier: TopologyNodeTier, startX: number) => {
@@ -465,10 +501,10 @@ export function buildDecisionArchitectureDiagram(
 
   const edges = buildMeaningfulEdges(visibleComponents, entryNodeByComponent);
   if (hasMultiAz && entryNodeByComponent.get('rds') === 'rds-primary') {
-    edges.push({ from: 'rds-primary', to: 'rds-replica', label: 'Replication' });
+    edges.push({ from: 'rds-primary', to: 'rds-replica', label: 'Replica' });
   }
 
-  const canvasHeight = hasPrivateTier ? 560 : 400;
+  const canvasHeight = hasPrivateTier ? 580 : 420;
 
   return {
     awsRegion: String(awsRegion || defaultRegion).trim() || defaultRegion,
@@ -479,6 +515,73 @@ export function buildDecisionArchitectureDiagram(
     hasMultiAz,
     hasPrivateTier,
     canvasHeight,
+    layout: 'vpc',
+    planId: planMeta.planId,
+    planLabel: planMeta.planLabel,
+    title: planMeta.title,
+  };
+}
+
+function buildEdgeCdnDiagram(
+  visibleComponents: string[],
+  stackConfig: Record<string, unknown>,
+  awsRegion: string,
+  defaultRegion: string,
+  planMeta: { planId: string; planLabel: string; title: string },
+  hasMultiAz: boolean,
+): DecisionDiagramModel {
+  const nodes: DecisionDiagramNode[] = [
+    {
+      id: 'internet',
+      label: 'Internet',
+      x: 72,
+      y: 168,
+      color: '#64748b',
+      category: 'networking',
+      tier: 'internet',
+      details: ['Global users'],
+    },
+    {
+      id: 's3_cloudfront',
+      label: 'CloudFront',
+      x: 360,
+      y: 152,
+      color: decisionColor('networking'),
+      category: 'networking',
+      tier: 'public',
+      details: componentDetails('s3_cloudfront', stackConfig).length
+        ? componentDetails('s3_cloudfront', stackConfig)
+        : ['Edge CDN', 'HTTPS'],
+    },
+    {
+      id: 's3_origin',
+      label: 'S3 origin',
+      x: 640,
+      y: 152,
+      color: decisionColor('data'),
+      category: 'data',
+      tier: 'public',
+      details: ['Static assets'],
+    },
+  ];
+  const entryNodeByComponent = new Map<string, string>([
+    ['s3_cloudfront', 's3_cloudfront'],
+    ['s3_origin', 's3_origin'],
+  ]);
+  const edges = buildMeaningfulEdges(['s3_cloudfront', 's3_origin'], entryNodeByComponent);
+  return {
+    awsRegion: String(awsRegion || defaultRegion).trim() || defaultRegion,
+    components: visibleComponents.includes('s3_cloudfront') ? ['s3_cloudfront'] : visibleComponents,
+    nodes,
+    edges,
+    hasVpcBoundary: false,
+    hasMultiAz,
+    hasPrivateTier: false,
+    canvasHeight: 360,
+    layout: 'edge',
+    planId: planMeta.planId,
+    planLabel: planMeta.planLabel,
+    title: planMeta.title,
   };
 }
 
@@ -551,15 +654,21 @@ export function describeTopologyFlows(model: DecisionDiagramModel): string[] {
 
 /** Platform-aligned colors for the recessed topology canvas. */
 export const TOPOLOGY_THEME = {
-  canvas: '#0d1117',
-  grid: 'rgba(255,255,255,0.035)',
-  fg: '#e6edf3',
-  fgSoft: '#c9d1d9',
-  muted: '#8b949e',
-  faint: '#484f58',
-  border: '#000000',
-  borderSoft: 'rgba(255,255,255,0.14)',
-  accent: '#3fb950',
-  nodeFill: '#161b22',
-  nodeFillInternet: '#21262d',
+  canvas: '#0b1220',
+  canvasGlow: 'rgba(56, 189, 248, 0.08)',
+  grid: 'rgba(148, 163, 184, 0.08)',
+  fg: '#f8fafc',
+  fgSoft: '#e2e8f0',
+  muted: '#94a3b8',
+  faint: '#64748b',
+  border: '#020617',
+  borderSoft: 'rgba(148, 163, 184, 0.28)',
+  accent: '#34d399',
+  accentSoft: 'rgba(52, 211, 153, 0.18)',
+  nodeFill: '#111827',
+  nodeFillInternet: '#1e293b',
+  vpcFill: 'rgba(15, 23, 42, 0.72)',
+  publicFill: 'rgba(56, 189, 248, 0.06)',
+  privateFill: 'rgba(52, 211, 153, 0.05)',
+  edgeLane: 'rgba(148, 163, 184, 0.08)',
 } as const;

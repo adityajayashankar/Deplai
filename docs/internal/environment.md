@@ -34,6 +34,8 @@ Provider keys: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` / `CLAUDE_API_KEY`, `GROQ_A
 
 Per-provider `AI_PROVIDER_*_ENABLED` flags.
 
+`DEPLAI_MODEL_MAX_OUTPUT_TOKENS` is the internal per-request output ceiling for deployment GLM calls. Default 32768. The effective request is still capped by the provider completion limit and the task's own request.
+
 Claude pipeline caps: `CLAUDE_MODEL`, `CLAUDE_REPO_ANALYZER_MODEL`, `CLAUDE_REVIEW_QUESTION_MODEL`, `CLAUDE_INFRA_PLANNER_MODEL`, `DEPLAI_CLAUDE_MAX_PIPELINE_COST_USD`, `DEPLAI_CLAUDE_MAX_TERRAFORM_GEN_COST_USD`.
 
 `GROQ_API_KEY` may be used by enabled general AI-provider integrations. It is not a security-remediation credential or fallback: remediation is restricted to Connector's platform OpenRouter free-model route.

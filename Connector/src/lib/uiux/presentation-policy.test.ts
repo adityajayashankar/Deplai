@@ -40,8 +40,17 @@ test('retains expression structure while allowing styling inside mapped JSX', ()
   assert.equal(check(before.replace('item.id)', 'item.other)'), before).ok, false);
 });
 
-test('rejects executable JSX, hidden controls, arbitrary CSS and malformed edits', () => {
+test('rejects executable JSX, hidden controls, and control-disabling arbitrary CSS', () => {
   for (const after of [baseline.replace('<h1>Welcome</h1>', '<script>alert(1)</script>'), baseline.replace('p-2', 'hidden'), baseline.replace('p-2', 'hover:opacity-0'), baseline.replace('p-2', '[display:none]'), baseline.replace('<div className="p-2">', '<div style={{ pointerEvents: "none" }}>'), baseline.slice(0, -20)]) assert.equal(check(after).ok, false);
+});
+
+test('allows Tailwind color scheme and safe arbitrary presentation values', () => {
+  const after = baseline
+    .replace('className="p-2"', 'className="p-4 bg-gray-900 border border-gray-700 text-[#f8fafc]"')
+    .replace('<h1>Welcome</h1>', '<h1>Welcome</h1>');
+  assert.deepEqual(check(after).conflicts, []);
+  const withExistingArbitrary = baseline.replace('className="p-2"', 'className="p-2 bg-[#ffffff]"');
+  assert.deepEqual(check(withExistingArbitrary.replace('bg-[#ffffff]', 'bg-[#0a0a0a]'), withExistingArbitrary).conflicts, []);
 });
 
 test('rejects new source, deletion, duplicate paths, oversized patches and non-presentation paths', () => {

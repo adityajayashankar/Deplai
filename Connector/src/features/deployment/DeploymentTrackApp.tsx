@@ -1762,7 +1762,7 @@ export default function DeploymentTrackApp() {
     () => (approvedDecisionState && approvedDecisionState.workspace === expectedWorkspace ? approvedDecisionState.decision : null),
     [approvedDecisionState, expectedWorkspace],
   );
-  const decisionForVisualization = useMemo(
+  const decisionBaseForPlan = useMemo(
     () => approvedConsultantDecision || currentInfraConsultant?.decision || null,
     [approvedConsultantDecision, currentInfraConsultant?.decision],
   );
@@ -1771,8 +1771,8 @@ export default function DeploymentTrackApp() {
     [deploymentPlan],
   );
   const selectedDeploymentComponents = useMemo(
-    () => deploymentPlanComponents(deploymentPlan, deploymentServices),
-    [deploymentPlan, deploymentServices],
+    () => deploymentPlanComponents(deploymentPlan, deploymentServices, decisionBaseForPlan),
+    [deploymentPlan, deploymentServices, decisionBaseForPlan],
   );
   const deploymentResourceConfigs = useMemo<DeploymentResourceConfigs>(
     () => ({
@@ -1786,14 +1786,16 @@ export default function DeploymentTrackApp() {
   );
   const deploymentSelectionDecision = useMemo(
     () => applyDeploymentSelectionToDecision(
-      currentInfraConsultant?.decision,
+      decisionBaseForPlan,
       deploymentPlan,
       deploymentServices,
       deploymentResourceConfigs,
       terraformRuntimeConfig.aws_region,
     ),
-    [currentInfraConsultant?.decision, deploymentPlan, deploymentServices, deploymentResourceConfigs, terraformRuntimeConfig.aws_region],
+    [decisionBaseForPlan, deploymentPlan, deploymentServices, deploymentResourceConfigs, terraformRuntimeConfig.aws_region],
   );
+  /** Topology and cost must follow the operator plan, not a stale consult snapshot. */
+  const decisionForVisualization = deploymentSelectionDecision;
   const deploymentSelectionSummary = useMemo(
     () => summarizeInfraConsultantDecision(deploymentSelectionDecision),
     [deploymentSelectionDecision],
@@ -1803,8 +1805,12 @@ export default function DeploymentTrackApp() {
       decisionForVisualization,
       terraformRuntimeConfig.aws_region,
       DEFAULT_AWS_REGION,
+      {
+        planId: deploymentPlan,
+        planLabel: selectedDeploymentPlanOption.label,
+      },
     ),
-    [decisionForVisualization, terraformRuntimeConfig.aws_region],
+    [decisionForVisualization, deploymentPlan, selectedDeploymentPlanOption.label, terraformRuntimeConfig.aws_region],
   );
   const topologyFlowLines = useMemo(
     () => describeTopologyFlows(decisionDiagram),
@@ -4440,6 +4446,7 @@ export default function DeploymentTrackApp() {
           },
           run_id: canReuseSavedRun ? (retryRunId || activeSavedRun?.run_id) : undefined,
           workspace: canReuseSavedRun ? (retryWorkspace || activeSavedRun?.workspace) : undefined,
+          deployment_package_id: String(savedIacMeta?.deployment_package_id || '').trim() || undefined,
           state_bucket: stateBucket,
           lock_table: lockTable,
           files: runtimeDeployFiles,
@@ -4616,7 +4623,7 @@ export default function DeploymentTrackApp() {
         deployHeartbeatRef.current = null;
       }
     }
-  }, [activeSavedRun, appendLog, approvedConsultantDecision, aws.aws_access_key_id, aws.aws_secret_access_key, aws.aws_session_token, budgetOverride, effectiveBudgetCap, effectiveCostTotal, customizationSnapshotId, customizationTenantId, deployProgress, deployResult, deployStartBlockers, deployStatus, deployUiPhase, deployableIacFiles, deploymentHistory, deploymentPlan, deploymentProfile, finalizeDeployUiFromState, finalizeSuccessfulDeploy, hasAwsSecrets, iacFiles, infraUserAnswers, mergeDeployApplyLogs, patchState, pollDeploymentReconciliation, pushDeploymentHistory, reconcileDeploymentStatus, recoverDeployAfterTransportGap, rdsResourceConfig, repoContext, requiresPlanConfirmation, savedIacMeta?.source_metadata, secretsManagerPrefix, selectedDeploymentComponents, selectedDeploymentProvider, selectedProject, shouldUseSavedRunForDeploy, terraformRuntimeConfig.aws_region, terraformRuntimeConfig.lock_table, terraformRuntimeConfig.state_bucket]);
+  }, [activeSavedRun, appendLog, approvedConsultantDecision, aws.aws_access_key_id, aws.aws_secret_access_key, aws.aws_session_token, budgetOverride, effectiveBudgetCap, effectiveCostTotal, customizationSnapshotId, customizationTenantId, deployProgress, deployResult, deployStartBlockers, deployStatus, deployUiPhase, deployableIacFiles, deploymentHistory, deploymentPlan, deploymentProfile, finalizeDeployUiFromState, finalizeSuccessfulDeploy, hasAwsSecrets, iacFiles, infraUserAnswers, mergeDeployApplyLogs, patchState, pollDeploymentReconciliation, pushDeploymentHistory, reconcileDeploymentStatus, recoverDeployAfterTransportGap, rdsResourceConfig, repoContext, requiresPlanConfirmation, savedIacMeta?.deployment_package_id, savedIacMeta?.source_metadata, secretsManagerPrefix, selectedDeploymentComponents, selectedDeploymentProvider, selectedProject, shouldUseSavedRunForDeploy, terraformRuntimeConfig.aws_region, terraformRuntimeConfig.lock_table, terraformRuntimeConfig.state_bucket]);
 
   const stopDeployment = useCallback(async () => {
     if (!selectedProject || stopLoading || deployStatus !== 'running') return;
@@ -5294,9 +5301,14 @@ export default function DeploymentTrackApp() {
               <StageHeader
                 eyebrow="Stage 03 · Architecture"
                 title="Proposed topology"
-                description="Visualized from the approved planning decision. Nodes and edges reflect the stack that will be priced and generated next."
+                description="Live view of the stack from your selected plan and managed services. Change plan or RDS/Redis toggles in Questions and this diagram updates."
                 meta={
                   <>
+                    <MetaChip
+                      label="plan"
+                      value={String(decisionDiagram.planLabel || selectedDeploymentPlanOption.label || 'pending')}
+                      tone="accent"
+                    />
                     <MetaChip
                       label="region"
                       value={String(decisionDiagram.awsRegion || 'pending')}
@@ -5304,7 +5316,7 @@ export default function DeploymentTrackApp() {
                     />
                     <MetaChip
                       label="nodes"
-                      value={String(decisionDiagram.nodes.length)}
+                      value={String(Math.max(0, decisionDiagram.nodes.filter((node) => node.id !== 'internet').length))}
                     />
                   </>
                 }
@@ -5315,7 +5327,7 @@ export default function DeploymentTrackApp() {
                     title="Topology"
                     subtitle={
                       decisionDiagram.components.length > 0
-                        ? decisionDiagram.components.map((item) => topologyComponentLabel(item)).join(' · ')
+                        ? `${decisionDiagram.title} · ${decisionDiagram.components.map((item) => topologyComponentLabel(item)).join(' · ')}`
                         : 'Waiting for a planning decision'
                     }
                     tone="accent"
@@ -5383,7 +5395,7 @@ export default function DeploymentTrackApp() {
                   </Panel>
                 </div>
               </div>
-              <StickyActionBar hint={decisionForVisualization ? 'Topology locked. Next: price the stack against your budget.' : 'Continue from Planning to lock a setup first.'}>
+              <StickyActionBar hint={decisionDiagram.components.length > 0 ? `Topology follows ${decisionDiagram.planLabel}. Next: price this stack against your budget.` : 'Continue from Planning to lock a setup first.'}>
                 <button
                   type="button"
                   onClick={unlockPlanningAnswers}

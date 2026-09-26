@@ -70,9 +70,21 @@ DOCKERFILE_CANDIDATES = (
 
 MAX_PACKAGE_BYTES = int(os.getenv("DEPLAI_APP_PACKAGE_MAX_BYTES", "8000000"))
 MAX_PACKAGE_FILES = int(os.getenv("DEPLAI_APP_PACKAGE_MAX_FILES", "2500"))
-PACKAGE_STORE_ROOT = Path(os.environ.get("DEPLAI_DEPLOYMENT_PACKAGE_ROOT") or (
-    Path(__file__).resolve().parent / ".deplai_runtime" / "deployment_packages"
-))
+
+
+def package_store_root() -> Path:
+    """Resolve the durable package directory on each call (env may differ after import)."""
+    configured = str(os.environ.get("DEPLAI_DEPLOYMENT_PACKAGE_ROOT") or "").strip()
+    if configured:
+        return Path(configured)
+    runtime_root = Path("/workspace/runtime")
+    if runtime_root.is_dir():
+        return runtime_root / "deployment_packages"
+    return Path(__file__).resolve().parent / ".deplai_runtime" / "deployment_packages"
+
+
+# Back-compat for tests/importers that patch PACKAGE_STORE_ROOT directly.
+PACKAGE_STORE_ROOT = package_store_root()
 
 
 # ORM / database-client packages in package.json that indicate a DB is needed.
@@ -558,7 +570,10 @@ def _tar_generated_files(files: dict[str, str]) -> tuple[str, int, int]:
 
 
 def _persist_package(package: DeploymentPackage) -> DeploymentPackage:
-    package_dir = PACKAGE_STORE_ROOT / package.package_id
+    store = package_store_root()
+    global PACKAGE_STORE_ROOT
+    PACKAGE_STORE_ROOT = store
+    package_dir = store / package.package_id
     package_dir.mkdir(parents=True, exist_ok=True)
     tarball_path = package_dir / "app.tgz"
     manifest_path = package_dir / "deployment_package_manifest.json"
@@ -569,30 +584,43 @@ def _persist_package(package: DeploymentPackage) -> DeploymentPackage:
     return package
 
 
+def _candidate_package_stores() -> list[Path]:
+    stores: list[Path] = []
+    primary = package_store_root()
+    stores.append(primary)
+    legacy = Path(__file__).resolve().parent / ".deplai_runtime" / "deployment_packages"
+    if legacy.resolve() != primary.resolve():
+        stores.append(legacy)
+    runtime_fallback = Path("/workspace/runtime/deployment_packages")
+    if runtime_fallback.resolve() not in {item.resolve() for item in stores}:
+        stores.append(runtime_fallback)
+    return stores
+
+
 def load_persisted_app_tarball(
     *,
     package_id: str = "",
     project_slug: str = "",
 ) -> tuple[str, bytes] | None:
     """Load app.tgz from the local package store for Terraform S3 delivery."""
-    store = PACKAGE_STORE_ROOT
     wanted = str(package_id or "").strip()
-    if wanted:
-        path = store / wanted / "app.tgz"
-        if path.is_file():
-            return wanted, path.read_bytes()
     slug = re.sub(r"[^a-z0-9]+", "-", str(project_slug or "").lower()).strip("-")
-    if not slug or not store.is_dir():
-        return None
-    matches = sorted(
-        store.glob(f"{slug}*/app.tgz"),
-        key=lambda item: item.stat().st_mtime,
-        reverse=True,
-    )
-    if not matches:
-        return None
-    latest = matches[0]
-    return latest.parent.name, latest.read_bytes()
+    for store in _candidate_package_stores():
+        if wanted:
+            path = store / wanted / "app.tgz"
+            if path.is_file():
+                return wanted, path.read_bytes()
+        if not slug or not store.is_dir():
+            continue
+        matches = sorted(
+            store.glob(f"{slug}*/app.tgz"),
+            key=lambda item: item.stat().st_mtime,
+            reverse=True,
+        )
+        if matches:
+            latest = matches[0]
+            return latest.parent.name, latest.read_bytes()
+    return None
 
 
 def bundle_has_app_artifact_tarball(files: list[dict[str, Any]]) -> bool:

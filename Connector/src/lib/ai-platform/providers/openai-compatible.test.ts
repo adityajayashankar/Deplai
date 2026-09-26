@@ -49,6 +49,44 @@ test('rejects a successful HTTP response with no completion content', async () =
   }
 });
 
+test('preserves finish_reason length when the visible body is empty', async () => {
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    id: 'request-length',
+    choices: [{ message: { content: '' }, finish_reason: 'length' }],
+  }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  try {
+    const result = await adapter().chat({
+      secret: 'test-secret',
+      model: 'test-model',
+      messages: [{ role: 'user', content: 'Continue the unfinished task.' }],
+    });
+    assert.equal(result.text, '');
+    assert.equal(result.finishReason, 'length');
+    assert.equal(result.toolCalls.length, 0);
+  } finally { globalThis.fetch = previousFetch; }
+});
+
+test('an empty choices array is a provider failure', async () => {
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    id: 'request-no-choices',
+    choices: [],
+  }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  try {
+    await assert.rejects(
+      adapter().chat({
+        secret: 'test-secret',
+        model: 'test-model',
+        messages: [{ role: 'user', content: 'Continue the unfinished task.' }],
+      }),
+      (error: unknown) => error instanceof AiPlatformError
+        && error.code === 'PROVIDER_UNAVAILABLE'
+        && error.detail?.emptyResponse === true,
+    );
+  } finally { globalThis.fetch = previousFetch; }
+});
+
 test('accepts a tool-only completion', async () => {
   const previousFetch = globalThis.fetch;
   globalThis.fetch = async () => new Response(JSON.stringify({

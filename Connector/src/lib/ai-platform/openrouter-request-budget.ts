@@ -56,7 +56,7 @@ export function estimateOpenRouterInputTokens(
   responseFormat?: JsonSchemaResponseFormat,
 ): number {
   const messageBytes = messages.reduce(
-    (sum, message) => sum + Buffer.byteLength(message.content, 'utf8') + Buffer.byteLength(message.role, 'utf8') + 12,
+    (sum, message) => sum + Buffer.byteLength(message.content, 'utf8') + Buffer.byteLength(message.role, 'utf8') + 12 + (message.images ?? []).reduce((images, image) => images + Buffer.byteLength(image.base64, 'utf8'), 0),
     0,
   );
   const toolBytes = tools?.length ? Buffer.byteLength(JSON.stringify(tools), 'utf8') : 0;

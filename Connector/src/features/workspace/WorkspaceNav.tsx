@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { SELECTED_PROJECT_STORAGE_KEY } from '@/features/deployment/state';
+import { AccountMenu } from '@/features/workspace/AccountMenu';
 import { appFocusRing, applyUserChrome, readUserChrome, setProductTelemetryEnabled } from '@/features/workspace/theme';
 import { WorkspaceCreditsBadge, WorkspaceCreditsSlot } from '@/features/workspace/WorkspaceCreditsBadge';
 import { buildPlanFeatureMap, navFeatureForItem, type PlanFeature } from '@/lib/billing/plan-features';
@@ -157,7 +158,7 @@ export function buildWorkspaceNavGroups(projectId?: string | null, projectName?:
     {
       label: 'Services',
       items: [
-        { id: 'deplai-agent', label: 'DeplAI Agent', icon: Bot, href: '/dashboard/agents', tag: 'Preview', newTab: true },
+        { id: 'deplai-agent', label: 'DeplAI Agent', icon: Bot, href: '/dashboard/agents', tag: 'Preview' },
         { id: 'customization', label: 'UI/UX customizer', icon: Palette, href: customizationHref },
         { id: 'security', label: 'Security Agent', icon: ShieldCheck, href: securityHref },
         { id: 'dast', label: 'DAST', icon: Globe, href: '/dashboard/dast' },
@@ -456,30 +457,47 @@ export function WorkspaceNav({
           { id: 'settings', label: 'Settings', icon: Settings, href: '/dashboard/settings' },
           { compact: collapsed },
         )}
-        <Link
-          href="/profile"
-          prefetch={true}
-          onClick={() => onNavigate?.('/profile')}
-          aria-label="Your Profile"
-          title="Your Profile"
-          className={`mt-2 flex w-full items-center gap-2.5 text-left transition ${focusRing} ${
-            collapsed ? 'justify-center px-0 py-1' : 'px-1.5 py-1.5'
-          } ${active === 'profile' ? 'border-2 border-black bg-white text-black shadow-[3px_3px_0_0_#fff]' : 'border-2 border-transparent hover:bg-white/[0.05]'}`}
-        >
-          {user?.avatarUrl ? (
-            <img src={user.avatarUrl} alt="" className="h-8 w-8 shrink-0 border-2 border-black object-cover" />
-          ) : (
-            <div className={`flex h-8 w-8 shrink-0 items-center justify-center border-2 border-black text-[11px] font-bold ${active === 'profile' ? 'bg-black text-white' : 'bg-white text-black'}`}>
-              {initialsFrom(displayName)}
-            </div>
+        <AccountMenu
+          userName={displayName}
+          userEmail={user?.email}
+          className="mt-2"
+          onNavigate={onNavigate}
+          trigger={({ open, menuId, toggle }) => (
+            <button
+              type="button"
+              aria-label="Account menu"
+              title="Account"
+              aria-haspopup="menu"
+              aria-expanded={open}
+              aria-controls={open ? menuId : undefined}
+              onClick={toggle}
+              className={`flex w-full items-center gap-2.5 text-left transition ${focusRing} ${
+                collapsed ? 'justify-center px-0 py-1' : 'px-1.5 py-1.5'
+              } ${
+                open || active === 'profile'
+                  ? 'border-2 border-black bg-white text-black shadow-[3px_3px_0_0_#fff]'
+                  : 'border-2 border-transparent hover:bg-white/[0.05]'
+              }`}
+            >
+              {user?.avatarUrl ? (
+                <img src={user.avatarUrl} alt="" className="h-8 w-8 shrink-0 border-2 border-black object-cover" />
+              ) : (
+                <div className={`flex h-8 w-8 shrink-0 items-center justify-center border-2 border-black text-[11px] font-bold ${open || active === 'profile' ? 'bg-black text-white' : 'bg-white text-black'}`}>
+                  {initialsFrom(displayName)}
+                </div>
+              )}
+              {collapsed ? null : (
+                <>
+                  <div className="min-w-0 flex-1">
+                    <p className={`truncate text-[13px] font-medium ${open || active === 'profile' ? 'text-black' : 'text-white'}`}>{displayName}</p>
+                    <p className={`truncate text-[11px] ${open || active === 'profile' ? 'text-black/60' : 'text-white/45'}`}>{displayPlanName}</p>
+                  </div>
+                  <ChevronDown className={`h-3.5 w-3.5 shrink-0 transition-transform ${open ? 'rotate-180' : ''} ${open || active === 'profile' ? 'text-black/50' : 'text-white/45'}`} aria-hidden />
+                </>
+              )}
+            </button>
           )}
-          {collapsed ? null : (
-            <div className="min-w-0">
-              <p className={`truncate text-[13px] font-medium ${active === 'profile' ? 'text-black' : 'text-white'}`}>{displayName}</p>
-              <p className={`truncate text-[11px] ${active === 'profile' ? 'text-black/60' : 'text-white/45'}`}>{displayPlanName}</p>
-            </div>
-          )}
-        </Link>
+        />
       </div>
 
       {searchOpen ? (
@@ -656,7 +674,8 @@ function DashboardWorkspaceFrameInner({ children }: { children: React.ReactNode 
   const projectId = queryProjectId || pathProjectId || storedProjectId;
   const workspaceName = projects.find((project) => project.id === projectId)?.name || user?.login || 'DeplAI';
   const active = resolveWorkspaceNavId(pathname);
-  const hideFrame = pathname.startsWith('/dashboard/pipeline');
+  const hideFrame =
+    pathname.startsWith('/dashboard/pipeline') || pathname.startsWith('/dashboard/agents');
 
   useEffect(() => {
     setMobileNavOpen(false);
@@ -772,14 +791,7 @@ function DashboardWorkspaceFrameInner({ children }: { children: React.ReactNode 
   }, []);
 
   if (hideFrame) {
-    return (
-      <>
-        <div className="fixed right-4 top-3 z-[80]">
-          <WorkspaceCreditsBadge />
-        </div>
-        {children}
-      </>
-    );
+    return <div className="h-screen min-h-0 overflow-hidden">{children}</div>;
   }
 
   const navigate = (_href?: string) => {

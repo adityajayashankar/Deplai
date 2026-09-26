@@ -466,6 +466,7 @@ class TerraformApplyRequest(BaseModel):
     provider: str = "aws"
     run_id: Optional[str] = None
     workspace: Optional[str] = None
+    deployment_package_id: Optional[str] = None
     deployment_metadata: Optional[dict[str, Any]] = None
     state_bucket: Optional[str] = None
     lock_table: Optional[str] = None

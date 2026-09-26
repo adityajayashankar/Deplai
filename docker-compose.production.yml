@@ -167,6 +167,7 @@ services:
       SECURITY_DURABLE_REQUIRED: "true"
       MONGODB_URI: ${MONGODB_URI:-mongodb://security-mongo:27017}
       DEPLAI_DEPLOYMENT_PACKAGE_ROOT: /workspace/runtime/deployment_packages
+      DEPLAI_TERRAFORM_RUN_ROOT: /workspace/runtime/terraform_runs
       SECURITY_SDLC_AUTOMATIC: ${SECURITY_SDLC_AUTOMATIC:-false}
       CONNECTOR_URL: http://connector:3000
       DAST_ALLOW_HTTP: "false"

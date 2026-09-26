@@ -21,6 +21,7 @@ class ProductionRegressionTests(unittest.TestCase):
         self.assertEqual(agent['environment']['SECURITY_DURABLE_REQUIRED'], 'true')
         self.assertIn('agentic_runtime:/workspace/runtime', agent['volumes'])
         self.assertEqual(agent['environment']['DEPLAI_DEPLOYMENT_PACKAGE_ROOT'], '/workspace/runtime/deployment_packages')
+        self.assertEqual(agent['environment']['DEPLAI_TERRAFORM_RUN_ROOT'], '/workspace/runtime/terraform_runs')
 
     def test_tracked_files_have_no_mongodb_credentials(self):
         names = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT).decode().split('\0')

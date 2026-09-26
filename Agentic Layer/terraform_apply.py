@@ -2248,11 +2248,17 @@ def _inject_app_artifact_tarball(
     if isinstance(apply_context, dict):
         package_id = str(apply_context.get("deployment_package_id") or "").strip()
         metadata = apply_context.get("deployment_metadata")
-        if not package_id and isinstance(metadata, dict):
-            package_id = str(metadata.get("deployment_package_id") or "").strip()
+        if isinstance(metadata, dict):
+            if not package_id:
+                package_id = str(metadata.get("deployment_package_id") or "").strip()
             package_meta = metadata.get("deployment_package")
             if not package_id and isinstance(package_meta, dict):
                 package_id = str(package_meta.get("package_id") or "").strip()
+            if not package_base64:
+                encoded = metadata.get("package_base64") or (
+                    package_meta.get("package_base64") if isinstance(package_meta, dict) else ""
+                )
+                package_base64 = str(encoded or "").strip()
     for item in files:
         path = str(item.get("path", "")).replace("\\", "/")
         if not path.endswith(".tfvars"):
@@ -2277,6 +2283,11 @@ def _inject_app_artifact_tarball(
                 package_base64 = str(json.loads(archive_match.group(1)) or "").strip()
             except json.JSONDecodeError:
                 package_base64 = ""
+        if not package_base64:
+            # Session-truncated tfvars may still leave a usable prefix; prefer store lookup.
+            loose = re.search(r'(?m)^\s*app_archive_base64\s*=\s*"([A-Za-z0-9+/=]{64,})"', text)
+            if loose:
+                package_base64 = str(loose.group(1) or "").strip()
 
     updated = attach_app_artifact_to_tf_files(
         files,
@@ -2289,6 +2300,16 @@ def _inject_app_artifact_tarball(
             apply_context,
             "info",
             "Attached deployment package as terraform/artifacts/app.tgz for S3 app delivery.",
+        )
+    elif not bundle_has_app_artifact_tarball(updated):
+        _emit_progress(
+            apply_context,
+            "error",
+            (
+                "Could not locate deployment package app.tgz"
+                + (f" for package_id={package_id}" if package_id else "")
+                + ". The archive must survive in the package store or saved Terraform run."
+            ),
         )
     return updated
 
@@ -3876,6 +3897,11 @@ def apply_terraform_bundle(
         from deployment_packager import bundle_has_app_artifact_tarball, terraform_bundle_expects_s3_app_delivery
 
         if terraform_bundle_expects_s3_app_delivery(files) and not bundle_has_app_artifact_tarball(files):
+            _emit_progress(
+                apply_context,
+                "error",
+                "Deployment package (app.tgz) is missing for S3 app delivery.",
+            )
             return {
                 "success": False,
                 "error": (
@@ -3886,6 +3912,9 @@ def apply_terraform_bundle(
                     "hint": (
                         "The app archive must be present in the saved Terraform run or package store "
                         "before EC2 can download it from S3."
+                    ),
+                    "deployment_package_id": (
+                        str((apply_context or {}).get("deployment_package_id") or "").strip() or None
                     ),
                 },
             }

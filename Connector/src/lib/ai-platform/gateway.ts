@@ -20,6 +20,8 @@ import { getProviderHealthMap, recordProviderHealth } from './health';
 import { estimateCost, platformMeteringCostUsd, recordUsage } from './metering';
 import { canonicalizeRequestedModel } from './model-resolution';
 import { deploymentGlmModel } from './security-model-catalog';
+import { capRequestedOutputTokens } from './output-budget';
+import { usesDeploymentGlmRoute } from './glm-deployment-route';
 import { redactUnknown } from './redact';
 import {
   InsufficientOrganizationCreditsError,
@@ -141,8 +143,14 @@ type PreparedChat = {
   primary: RoutingCandidate;
 };
 
+function messageTokenEstimate(message: ChatMessage): number {
+  const textTokens = Math.ceil(message.content.length / 4);
+  const imageTokens = (message.images ?? []).reduce((sum, image) => sum + Math.min(8000, Math.ceil(image.base64.length / 16)), 0);
+  return textTokens + imageTokens;
+}
+
 function estimatedUsage(messages: ChatMessage[], text: string): UsageBreakdown {
-  const inputTokens = Math.max(1, Math.ceil(messages.reduce((sum, message) => sum + message.content.length, 0) / 4));
+  const inputTokens = Math.max(1, messages.reduce((sum, message) => sum + messageTokenEstimate(message), 0));
   const outputTokens = Math.max(1, Math.ceil((text || '').length / 4));
   return {
     inputTokens,
@@ -155,8 +163,12 @@ function estimatedUsage(messages: ChatMessage[], text: string): UsageBreakdown {
   };
 }
 
+function capRequestedTokens(requested: number | undefined, modelMaxOutput: number | undefined): number | undefined {
+  return capRequestedOutputTokens(requested, modelMaxOutput);
+}
+
 function maximumUsage(request: NormalizedChatRequest, policy: OrganizationPolicy): UsageBreakdown {
-  const inputTokens = Math.max(1, Math.ceil(request.messages.reduce((sum, message) => sum + message.content.length, 0) / 4));
+  const inputTokens = Math.max(1, request.messages.reduce((sum, message) => sum + messageTokenEstimate(message), 0));
   const outputTokens = Math.max(1, request.maxTokens || policy.maxTokenLimit || 4096);
   return {
     inputTokens,
@@ -217,10 +229,8 @@ async function prepareChat(context: GatewayContext, request: NormalizedChatReque
   const accessMode = request.accessMode || defaultAccessMode();
   const remediation = isStrictRemediation(request);
   const buildAnalyst = request.metadata?.product === 'deplai-build' && request.metadata?.stage === 'repository_analysis';
-  const glmUiux = request.metadata?.product === 'uiux' && request.metadata?.stage === 'editing';
-  const glmDeployment = glmUiux || (request.metadata?.product === 'deployment'
-    && ['deployment_requirements', 'deployment_service_plan'].includes(String(request.metadata?.stage || '')));
-  if (glmUiux && (accessMode !== 'platform' || request.ephemeralApiKey)) {
+  const glmDeployment = usesDeploymentGlmRoute(request);
+  if (request.metadata?.product === 'uiux' && request.metadata?.stage === 'editing' && (accessMode !== 'platform' || request.ephemeralApiKey)) {
     throw new AiPlatformError('POLICY_DENIED', 'UI/UX editing uses the platform GLM credential only');
   }
   if (remediation && (accessMode !== 'platform' || request.ephemeralApiKey)) {
@@ -381,7 +391,7 @@ export async function executeChat(
       let securityReserved = 0;
       const securityRunId = String(request.metadata?.remediation_run_id || '');
       try {
-        const requestedMaxTokens = request.maxTokens || policy.maxTokenLimit || undefined;
+        const requestedMaxTokens = capRequestedTokens(request.maxTokens || policy.maxTokenLimit || undefined, candidate.model.maxOutputTokens);
         const openRouterBudget = isStrictRemediation(request) ? fitSecurityRequest(request, candidate.model) : dispatch.adapterProviderId === 'openrouter'
           ? constrainOpenRouterRequest({
             secret: credential.secret,
@@ -664,7 +674,7 @@ export async function* streamChat(
       let reservation: CreditReservation | null = null;
       let providerCompleted = false;
       try {
-        const requestedMaxTokens = request.maxTokens || policy.maxTokenLimit || undefined;
+        const requestedMaxTokens = capRequestedTokens(request.maxTokens || policy.maxTokenLimit || undefined, candidate.model.maxOutputTokens);
         const openRouterBudget = dispatch.adapterProviderId === 'openrouter'
           ? constrainOpenRouterRequest({
             secret: credential.secret,

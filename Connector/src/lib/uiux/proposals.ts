@@ -2,6 +2,11 @@ import { validatePresentationChanges } from './presentation-policy';
 import type { Snapshot } from './snapshots';
 import type { UiuxRun } from '@/features/customization/uiux-workspace-types';
 
+/** Soft conflicts still need a human on GitHub; draft PR is the review path. */
+export function isReviewOnlyConflict(message: string): boolean {
+  return /manual review|hide controls|disable interaction|arbitrary CSS/i.test(message);
+}
+
 export function verifyProposal(snapshot: Snapshot, run: UiuxRun): UiuxRun {
   if (run.status !== 'completed') return run;
   const originals = new Map(snapshot.files.map(file => [file.path, file.content]));
@@ -17,6 +22,13 @@ export function verifyProposal(snapshot: Snapshot, run: UiuxRun): UiuxRun {
     run = { ...run, warnings: [...new Set([...(run.warnings || []), ...validation.warnings])] };
   }
   return conflicts.length ? { ...run, status: 'blocked', conflicts, error: 'The proposed changes require manual review and cannot be published.' } : run;
+}
+
+export function canCreateReviewPullRequest(run: UiuxRun): boolean {
+  if (!run.changes?.length) return false;
+  if (run.status === 'completed' && !run.conflicts?.length) return true;
+  if (run.status !== 'blocked' || !run.conflicts?.length) return false;
+  return run.conflicts.every(isReviewOnlyConflict);
 }
 
 /** Full-file unified hunks preserve exact content, including missing final newlines. */

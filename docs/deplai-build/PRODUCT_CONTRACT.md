@@ -132,3 +132,11 @@ Phase 5 adds [runtime inference](RUNTIME_INFERENCE.md). Its outputs are reviewab
 metadata with explicit revision identity and unresolved-startup blockers. Phase 5.5
 adds the [synthetic gVisor proof harness](../../deploy/preview-proof/README.md);
 configuration or unit-test success alone cannot satisfy its live isolation gate.
+
+Rendered visual review opens the versioned preview for the conversation, active
+BuildSpec version, and execution after runtime validation. Chromium captures at
+least the 1440×900 and 390×844 viewports, plus routes nominated by the product
+plan. Screenshot metadata is stored on that execution. The visual critic receives
+the build spec, assumption ledger, design direction, those screenshots, and any
+previous findings, and it judges the pixels. A Chromium failure leaves visual
+review unavailable. Screenshots from one execution cannot satisfy another.

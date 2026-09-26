@@ -48,6 +48,7 @@ Path: `Connector/`. Next.js 16 App Router, React 19, TypeScript, Tailwind. This 
 | `/dashboard/code-reviewer` | Coming-soon shell (`CodeReviewerComingSoonApp`; nav tag **Soon**) |
 | `/dashboard/projects` | Project list |
 | `/dashboard/codeview` | Code view helper |
+| `/dashboard/agents`, `/dashboard/agents/[conversationId]` | DeplAI Agent conversations. The conversation id in the path is the session. Messages, clarifications, specification versions, and executions are stored for that user; generated files stay in the codebase for the execution. `DELETE /api/build/conversations/:id` permanently removes that user's conversation and its owned records, cancels an active build first, and leaves independent projects in place. |
 | `/dashboard/pipeline` | Legacy pipeline chrome (workspace frame hidden) |
 | `/profile` | Canonical profile (`/dashboard/profile` redirects here) |
 

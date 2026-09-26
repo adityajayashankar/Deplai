@@ -52,6 +52,7 @@ interface DeployBody {
   runtime_apply?: boolean;
   run_id?: string;
   workspace?: string;
+  deployment_package_id?: string;
   state_bucket?: string;
   lock_table?: string;
   repo_name?: string;
@@ -1176,6 +1177,7 @@ export async function POST(req: NextRequest) {
         workspace: useRunReference ? workspace || undefined : undefined,
         state_bucket: String(body.state_bucket || '').trim() || undefined,
         lock_table: String(body.lock_table || '').trim() || undefined,
+        deployment_package_id: String(body.deployment_package_id || '').trim() || undefined,
         files: useRunReference ? [] : baseFiles,
         aws_access_key_id: awsAccessKeyId,
         aws_secret_access_key: awsSecretAccessKey,
@@ -1196,6 +1198,7 @@ export async function POST(req: NextRequest) {
             ...(customizationSource ? { customization_source: customizationSource } : {}),
           },
           customization_source: customizationSource,
+          deployment_package_id: String(body.deployment_package_id || '').trim() || undefined,
         },
       };
       let agenticRes: Response | null = null;

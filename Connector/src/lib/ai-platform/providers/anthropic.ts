@@ -4,6 +4,7 @@ import type {
   AdapterChatRequest,
   AdapterChatResponse,
   CanonicalStreamEvent,
+  ChatMessage,
   DiscoveredModel,
   ProviderDefinition,
   ProviderHealthSnapshot,
@@ -111,7 +112,7 @@ export class AnthropicAdapter implements AIProviderAdapter {
     const system = input.messages.filter((message) => message.role === 'system').map((message) => message.content).join('\n');
     const messages = input.messages
       .filter((message) => message.role === 'user' || message.role === 'assistant')
-      .map((message) => ({ role: message.role, content: [{ type: 'text', text: message.content }] }));
+      .map((message) => ({ role: message.role, content: anthropicContent(message) }));
     const payload: Record<string, unknown> = {
       model: input.model,
       max_tokens: input.maxTokens || 4096,
@@ -164,7 +165,7 @@ export class AnthropicAdapter implements AIProviderAdapter {
     const system = input.messages.filter((message) => message.role === 'system').map((message) => message.content).join('\n');
     const messages = input.messages
       .filter((message) => message.role === 'user' || message.role === 'assistant')
-      .map((message) => ({ role: message.role, content: [{ type: 'text', text: message.content }] }));
+      .map((message) => ({ role: message.role, content: anthropicContent(message) }));
     const response = await fetch(`${this.definition.apiBaseUrl}/v1/messages`, {
       method: 'POST',
       headers: this.headers(input.secret),
@@ -246,4 +247,12 @@ export class AnthropicAdapter implements AIProviderAdapter {
       },
     };
   }
+}
+
+function anthropicContent(message: ChatMessage): Array<Record<string, unknown>> {
+  const parts: Array<Record<string, unknown>> = [{ type: 'text', text: message.content }];
+  for (const image of message.images ?? []) {
+    parts.push({ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.base64 } });
+  }
+  return parts;
 }
