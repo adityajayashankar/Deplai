@@ -54,6 +54,7 @@ admin-console/.vercel
 # typescript
 *.tsbuildinfo
 Connector/next-env.d.ts
+Connector/public/monaco/
 admin-console/next-env.d.ts
 
 # runtime data (cloned repos & uploaded projects) — keep directory structure via .gitkeep

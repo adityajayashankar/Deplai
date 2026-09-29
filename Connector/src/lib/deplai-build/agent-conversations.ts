@@ -2,7 +2,8 @@ import { restorePreviewSession, type PreviewBinding } from './preview-app';
 import { createConversationService } from './conversation-service';
 import { createMysqlConversationDatabase } from './conversation-mysql';
 import type { CodeFile, ExecutionRecord } from './conversation-types';
-import { deleteUserCodebase, readUserCodebase, writeUserCodebase } from './user-codebase';
+import { deleteUserCodebase, hasUserCodebase, readUserCodebase, writeUserCodebase } from './user-codebase';
+import { productionRevisionStore } from './revision-store';
 
 function readFiles(userId: string, codebaseId: string): CodeFile[] {
   try {
@@ -36,11 +37,16 @@ function restoreExecutionPreview(userId: string, execution: ExecutionRecord, fil
   restorePreviewSession(execution.previewId, userId, html, binding);
 }
 
+const revisions = productionRevisionStore();
+
 const service = createConversationService(createMysqlConversationDatabase(), {
   readFiles,
+  hasFiles: hasUserCodebase,
   writeFiles,
   onFiles: restoreExecutionPreview,
+  revisions,
   onDelete: async (plan) => {
+    await revisions.deleteConversation(plan.userId, plan.conversationId, plan.executions.map((execution) => execution.id));
     for (const codebaseId of plan.exclusiveCodebases) deleteUserCodebase(plan.userId, codebaseId);
   },
 });

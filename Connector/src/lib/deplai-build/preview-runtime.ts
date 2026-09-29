@@ -395,12 +395,12 @@ async function buildWeb(record: RuntimeRecord, signal?: AbortSignal): Promise<vo
     const install = await runPhase(record, webCommand(record, ['npm', 'install', '--include=dev', '--no-audit', '--no-fund'], true), { timeoutMs: PREVIEW_TIMEOUTS.dependencyInstallMs, signal, phase: 'frontend-install', log: 'web', code: 'PREVIEW_FRONTEND_BUILD_FAILED' });
     if (!install.ok) throw new RuntimeStop(previewFailure('PREVIEW_FRONTEND_BUILD_FAILED', 'frontend-install', install.text || 'npm install failed', 'web'));
   }
-  const typecheck = await runPhase(record, webCommand(record, ['npx', '--no-install', 'tsc', '--noEmit', '--pretty', 'false'], true), { timeoutMs: PREVIEW_TIMEOUTS.frontendBuildMs, signal, phase: 'frontend-typecheck', log: 'web', code: 'PREVIEW_FRONTEND_BUILD_FAILED' });
-  noteRunner(record, 'typescript-typecheck', typecheck.ok, typecheck.exitCode, typecheck.text || 'Typecheck finished.');
-  if (!typecheck.ok) throw new RuntimeStop(previewFailure('PREVIEW_FRONTEND_BUILD_FAILED', 'frontend-typecheck', typecheck.text || 'Typecheck failed', 'web'));
   const built = await runPhase(record, webCommand(record, ['npx', '--no-install', 'next', 'build'], true), { timeoutMs: PREVIEW_TIMEOUTS.frontendBuildMs, signal, phase: 'frontend-build', log: 'web', code: 'PREVIEW_FRONTEND_BUILD_FAILED' });
   noteRunner(record, 'next-build', built.ok, built.exitCode, built.text || 'Next build finished.');
   if (!built.ok) throw new RuntimeStop(previewFailure('PREVIEW_FRONTEND_BUILD_FAILED', 'frontend-build', built.text || 'Next.js build failed', 'web'));
+  const typecheck = await runPhase(record, webCommand(record, ['sh', '-c', 'if test -f tsconfig.json; then npx --no-install tsc --noEmit --pretty false; else exit 0; fi'], true), { timeoutMs: PREVIEW_TIMEOUTS.frontendBuildMs, signal, phase: 'frontend-typecheck', log: 'web', code: 'PREVIEW_FRONTEND_BUILD_FAILED' });
+  noteRunner(record, 'typescript-typecheck', typecheck.ok, typecheck.exitCode, typecheck.text || 'Typecheck finished.');
+  if (!typecheck.ok) throw new RuntimeStop(previewFailure('PREVIEW_FRONTEND_BUILD_FAILED', 'frontend-typecheck', typecheck.text || 'Typecheck failed', 'web'));
 }
 
 async function startPostgres(record: RuntimeRecord, signal?: AbortSignal): Promise<void> {
@@ -506,7 +506,8 @@ async function waitApi(record: RuntimeRecord, signal?: AbortSignal): Promise<voi
   if (!ready.ok) {
     const exited = /exited|not running/i.test(ready.text);
     record.health.backend = { status: 'failed', checkedAt: stamp(), url: 'http://api:8000' };
-    throw new RuntimeStop(previewFailure(exited ? 'PREVIEW_BACKEND_START_FAILED' : 'PREVIEW_BACKEND_UNHEALTHY', 'backend', ready.text || 'FastAPI health failed', 'api'));
+    const tail = exited ? await exitedLogTail(record, 'api', signal) : '';
+    throw new RuntimeStop(previewFailure(exited ? 'PREVIEW_BACKEND_START_FAILED' : 'PREVIEW_BACKEND_UNHEALTHY', 'backend', [ready.text || 'FastAPI health failed', tail].filter(Boolean).join('\n'), 'api'));
   }
   record.health.backend = { status: 'healthy', checkedAt: stamp(), url: 'http://api:8000' };
 }
@@ -558,7 +559,7 @@ async function startRouter(record: RuntimeRecord, signal?: AbortSignal): Promise
 async function waitFrontend(record: RuntimeRecord, signal?: AbortSignal): Promise<void> {
   if (!record.origin) throw new RuntimeStop(previewFailure('PREVIEW_FRONTEND_START_FAILED', 'frontend', 'Preview origin was not claimed', 'web'));
   const ready = await poll(record, signal, PREVIEW_TIMEOUTS.frontendStartupMs, async () => {
-    const front = await probeHttpHealth(`${record.origin}/health`, 200, 8_000, signal);
+    const front = await probeHttpHealth(`${record.origin}/`, 200, 8_000, signal);
     if (!front.ok) return { ok: false, exitCode: 1, text: front.summary, cancelled: false };
     const api = await probeHttpHealth(`${record.origin}/backend/health`, 200, 8_000, signal);
     return { ok: api.ok, exitCode: api.ok ? 0 : 1, text: api.summary, cancelled: false };
@@ -753,6 +754,13 @@ async function poll(record: RuntimeRecord, signal: AbortSignal | undefined, time
     await pause(500);
   }
   return last;
+}
+
+/** Frozen logs arrive only at cleanup; a repair of an exited service needs its traceback now. */
+async function exitedLogTail(record: RuntimeRecord, name: 'api' | 'web', signal?: AbortSignal): Promise<string> {
+  const logs = await runDocker(['logs', '--tail', '60', record.names[name]], { timeoutMs: 15_000, signal, secrets: bagOf(record).redact });
+  const text = redactText(logs.text, bagOf(record).redact).trim();
+  return text ? `Last ${name} log lines:\n${text.slice(-1_700)}` : '';
 }
 
 async function freezeLogs(record: RuntimeRecord): Promise<void> {

@@ -1,6 +1,81 @@
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { isSecretPath } from './agent-tools';
+
+/** Directories that are build output, caches or VCS state rather than generated source. */
+export const SOURCE_SKIP_DIRS = new Set(['node_modules', '.git', '.next', '__pycache__', '.venv', '.pytest_cache', '.ruff_cache', '.mypy_cache', 'coverage']);
+export const SOURCE_FILE_LIMIT = 1_000_000;
+export const BINARY_FILE_LIMIT = 4_000_000;
+export const SOURCE_TREE_LIMIT = 25_000_000;
+export const SOURCE_FILE_COUNT_LIMIT = 2_000;
+
+export type SourceTree = {
+  files: Record<string, string>;
+  /** Byte-exact binary files; only populated when requested. */
+  blobs: Record<string, Buffer>;
+  binary: string[];
+  oversized: string[];
+  totalBytes: number;
+};
+
+/** Text is NUL-free bytes that round-trip through UTF-8. Anything else is stored byte-exact. */
+export function isBinaryBytes(bytes: Buffer): boolean {
+  if (bytes.includes(0)) return true;
+  return !Buffer.from(bytes.toString('utf8'), 'utf8').equals(bytes);
+}
+
+/**
+ * Generated source that defines a revision. Deplai metadata and verifier evidence live
+ * beside the source but are execution artifacts, so they never change revision identity.
+ */
+export function isRevisionPath(relative: string): boolean {
+  if (relative === 'NOT_READY.txt' || relative === 'runtime-diagnostics.json') return false;
+  if (relative.startsWith('.deplai-runtime/')) return false;
+  return !relative.startsWith('.deplai/') || relative.startsWith('.deplai/contracts/');
+}
+
+/** Digest over path and raw bytes; a text-only tree hashes exactly as before binary support. */
+export function sourceDigest(files: Record<string, string>, blobs: Record<string, Buffer> = {}): string {
+  const hash = createHash('sha256');
+  for (const file of [...new Set([...Object.keys(files), ...Object.keys(blobs)])].filter(isRevisionPath).sort()) {
+    hash.update(file).update('\0').update(file in blobs ? blobs[file] : files[file]).update('\0');
+  }
+  return hash.digest('hex');
+}
+
+/**
+ * Reads text files under root, skipping caches, symlinks and secret paths. Binary files are
+ * reported, and read byte-exact only with `includeBinary`. Oversized files are never read.
+ */
+export async function readSourceTree(root: string, options: { includeBinary?: boolean } = {}): Promise<SourceTree> {
+  const tree: SourceTree = { files: {}, blobs: {}, binary: [], oversized: [], totalBytes: 0 };
+  const walk = async (relative: string) => {
+    const dir = path.join(root, ...relative.split('/').filter(Boolean));
+    const entries = await readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (SOURCE_SKIP_DIRS.has(entry.name) || entry.isSymbolicLink()) continue;
+      const next = relative ? `${relative}/${entry.name}` : entry.name;
+      if (isSecretPath(next)) continue;
+      if (entry.isDirectory()) await walk(next);
+      else if (entry.isFile()) {
+        const bytes = await readFile(path.join(dir, entry.name));
+        const binary = bytes.length <= BINARY_FILE_LIMIT && isBinaryBytes(bytes);
+        if (bytes.length > (binary ? BINARY_FILE_LIMIT : SOURCE_FILE_LIMIT)) { tree.oversized.push(next); continue; }
+        if (binary) {
+          tree.binary.push(next);
+          if (options.includeBinary) { tree.blobs[next] = bytes; tree.totalBytes += bytes.length; }
+          continue;
+        }
+        tree.files[next] = bytes.toString('utf8');
+        tree.totalBytes += bytes.length;
+      }
+    }
+  };
+  await walk('');
+  return tree;
+}
 
 export type ProjectRecord = {
   id: string;
@@ -78,6 +153,7 @@ function safeSegment(value: string): string {
 
 function gitEnv(): NodeJS.ProcessEnv {
   return {
+    NODE_ENV: process.env.NODE_ENV ?? 'production',
     PATH: process.env.PATH ?? '',
     Path: process.env.Path ?? process.env.PATH ?? '',
     SYSTEMROOT: process.env.SYSTEMROOT ?? '',

@@ -43,6 +43,18 @@ export type AgentManifest = {
   timeoutMs: number;
   tokenBudget: number;
   toolBudget: number;
+  /** Resolved once for the attempt. The runtime loop uses these numbers. */
+  executionPolicy?: AgentExecutionPolicy;
+};
+
+export type AgentExecutionPolicy = {
+  complexity: 'analysis' | 'small' | 'medium' | 'large' | 'repair';
+  maxIterations: number;
+  toolBudget: number;
+  timeoutMs: number;
+  tokenBudget: number;
+  outputTokenBudget: number;
+  policySource: 'task-complexity' | 'specialist-classification' | 'repair-task';
 };
 
 const revisionPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
@@ -77,10 +89,21 @@ export function validateManifest(input: AgentManifest): AgentManifest {
   const forbiddenTools = input.forbiddenTools ?? [];
   if (!Array.isArray(forbiddenTools) || forbiddenTools.some(tool => !AGENT_TOOLS.includes(tool))) throw new Error('Invalid forbidden tools');
   if (!Array.isArray(input.skills) || input.skills.length > 8 || input.skills.some(skill => !/^[a-z0-9-]{1,40}$/.test(skill))) throw new Error('Invalid agent skills');
-  if (!Number.isInteger(input.maxIterations) || input.maxIterations < 1 || input.maxIterations > 16) throw new Error('Invalid agent iteration limit');
-  if (!Number.isInteger(input.timeoutMs) || input.timeoutMs < 1000 || input.timeoutMs > 600_000) throw new Error('Invalid agent timeout');
-  if (!Number.isInteger(input.tokenBudget) || input.tokenBudget < 1 || input.tokenBudget > 1_000_000) throw new Error('Invalid agent token budget');
-  if (!Number.isInteger(input.toolBudget) || input.toolBudget < 1 || input.toolBudget > 100) throw new Error('Invalid agent tool budget');
+  const policy = input.executionPolicy ? { ...input.executionPolicy } : undefined;
+  const maxIterations = policy?.maxIterations ?? input.maxIterations;
+  const timeoutMs = policy?.timeoutMs ?? input.timeoutMs;
+  const tokenBudget = policy?.tokenBudget ?? input.tokenBudget;
+  const toolBudget = policy?.toolBudget ?? input.toolBudget;
+  if (!Number.isInteger(maxIterations) || maxIterations < 1 || maxIterations > 16) throw new Error('Invalid agent iteration limit');
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 600_000) throw new Error('Invalid agent timeout');
+  if (!Number.isInteger(tokenBudget) || tokenBudget < 1 || tokenBudget > 1_000_000) throw new Error('Invalid agent token budget');
+  if (!Number.isInteger(toolBudget) || toolBudget < 1 || toolBudget > 100) throw new Error('Invalid agent tool budget');
+  if (policy) {
+    if (policy.maxIterations !== maxIterations || policy.toolBudget !== toolBudget || policy.timeoutMs !== timeoutMs || policy.tokenBudget !== tokenBudget) {
+      throw new Error('Invalid agent execution policy');
+    }
+    if (!Number.isInteger(policy.outputTokenBudget) || policy.outputTokenBudget < 1) throw new Error('Invalid agent execution policy');
+  }
   return {
     ...input,
     scope: { ...input.scope },
@@ -89,6 +112,11 @@ export function validateManifest(input: AgentManifest): AgentManifest {
     allowedTools: [...new Set(input.allowedTools)],
     forbiddenTools: [...new Set(forbiddenTools)],
     skills: [...input.skills],
+    maxIterations,
+    timeoutMs,
+    tokenBudget,
+    toolBudget,
+    executionPolicy: policy,
   };
 }
 
@@ -163,4 +191,29 @@ export type AgentRunResult = {
   repeatedActionFingerprints?: string[];
   progressObservations?: ProgressObservation[];
   compactions?: CompactionObservation[];
+  lifecycle?: SpecialistLifecycleTrace;
+};
+
+export type SpecialistLifecycleTrace = {
+  phaseTransitions: string[];
+  automaticVerificationCount: number;
+  manualVerificationCount: number;
+  verificationFailures: number;
+  verificationPasses: number;
+  duplicateReadSuppressions: number;
+  duplicateGrepSuppressions: number;
+  compactionCount: number;
+  workingSetSize: number;
+  turnFirstArtifactComplete: number | null;
+  turnFirstVerification: number | null;
+  turnCompletion: number | null;
+  repairEpochs: Array<{ id: string; sourceVerificationId: string; failureFingerprint: string; modelTurns: number; filesChanged: string[]; dirty: boolean; closed: boolean }>;
+  verificationRunCount: number;
+  expectedArtifacts: string[];
+  missingArtifactsByTurn: Array<{ turn: number; missing: string[] }>;
+  artifactSetCompleteAtTurn: number | null;
+  artifactSetCompleteGeneration: number | null;
+  implementationDecisionCount: number;
+  implementationNoEditTurns: number;
+  implementationIssueReports: Array<{ artifact: string; classification: string }>;
 };

@@ -60,7 +60,7 @@ export const CREDIT_PLANS: readonly CreditCatalogPlan[] = [
     id: 'starter_20',
     name: 'starter_20',
     displayName: 'Starter',
-    description: 'Go from repo connect to approved AWS deploy without stitching scanners, agents, and Terraform yourself',
+    description: 'Build with DeplAI Agent, then move from repo connect to approved AWS deploy in one workflow',
     monthlyPricePaise: 49_900,
     annualPricePaise: 539_900,
     monthlyCredits: 25,
@@ -69,6 +69,7 @@ export const CREDIT_PLANS: readonly CreditCatalogPlan[] = [
     providerBudgetPaiseAnnual: 390_000,
     annualReleaseSchedule: { creditsPerRelease: 25, interval: 'monthly', releases: 12 },
     features: [
+      'DeplAI Agent: build and iterate full-stack applications',
       'Security Agent: SAST, dependency scans, and AI remediation',
       'Terraform generation with plan review before every apply',
       'DeplAI-managed LLMs — no vendor API keys required',
@@ -82,7 +83,7 @@ export const CREDIT_PLANS: readonly CreditCatalogPlan[] = [
     id: 'pro_50',
     name: 'pro_50',
     displayName: 'Pro',
-    description: 'For teams that need design iteration, fix velocity, and deploy confidence in one place',
+    description: 'For teams that need DeplAI Agent, design iteration, fix velocity, and deploy confidence in one place',
     monthlyPricePaise: 99_900,
     annualPricePaise: 1_079_900,
     monthlyCredits: 62.5,
@@ -92,6 +93,7 @@ export const CREDIT_PLANS: readonly CreditCatalogPlan[] = [
     annualReleaseSchedule: { creditsPerRelease: 62.5, interval: 'monthly', releases: 12 },
     features: [
       'Everything in Starter',
+      'DeplAI Agent: build and iterate full-stack applications',
       'UI/UX customizer for safe, frontend-only design changes',
       'Guided vulnerability fixes with human review gates',
       'Traffic-aware AWS cost estimates before infrastructure applies',

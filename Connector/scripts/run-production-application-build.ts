@@ -163,6 +163,13 @@ async function main() {
     shotFiles.push(name);
   }
   const usage = await usageSince(query, userId, startedAt).catch(error => ({ error: error instanceof Error ? error.message : 'usage query failed' }));
+  const { productionRevisionStore } = await import('../src/lib/deplai-build/revision-store');
+  const { RUNTIME_GATE_ARTIFACT, parseGateEvidence } = await import('../src/lib/deplai-build/runtime-gate-evidence');
+  const executionId = codebase?.diagnostics.executionId ?? body.workspace?.executions.at(-1)?.id ?? null;
+  const store = productionRevisionStore();
+  const revisions = executionId ? await store.chain(executionId).catch(() => []) : [];
+  const gateRaw = executionId ? await store.readArtifact(userId, executionId, RUNTIME_GATE_ARTIFACT).catch(() => null) : null;
+  const runtimeGate = gateRaw ? parseGateEvidence(gateRaw) : null;
   const evidence = scrub({
     status: result.status,
     error: body.error ?? null,
@@ -207,11 +214,17 @@ async function main() {
     fileTree: Object.keys(files).sort(),
     openRouter: usage,
     durationMs: Date.now() - started,
-    failedSnapshot: path.join(tmpdir(), 'deplai-failed-executions', userId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80)),
+    revisions,
+    headRevisionId: revisions.at(-1)?.revisionId ?? null,
+    runtimeGate: runtimeGate ? { ...runtimeGate, logs: undefined } : null,
   });
   await writeFile(path.join(evidenceDir, 'evidence.json'), `${JSON.stringify(evidence, null, 2)}\n`, 'utf8');
+  const { benchmarkRecord, readyGaps } = await import('../src/lib/deplai-build/benchmark-record');
+  const record = benchmarkRecord(evidence as Parameters<typeof benchmarkRecord>[0], REQUEST);
+  await writeFile(path.join(evidenceDir, 'benchmark-record.json'), `${JSON.stringify(record, null, 2)}\n`, 'utf8');
+  console.log(JSON.stringify({ event: 'live-build.record', readyGaps: readyGaps(record) }));
   console.log(JSON.stringify({ event: 'live-build.evidence', path: evidenceDir, httpStatus: result.status, buildStatus: codebase?.status ?? body.status ?? 'unknown', durationMs: Date.now() - started }));
-  if (result.status !== 200 || codebase?.status !== 'ready') process.exitCode = 1;
+  process.exit(result.status === 200 && codebase?.status === 'ready' ? 0 : 1);
 }
 
 main().catch(error => {

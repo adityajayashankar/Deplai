@@ -4,58 +4,87 @@ const path = require('path');
 const root = path.resolve(__dirname, '../../docs/guide');
 const outFile = path.resolve(__dirname, '../src/features/docs/guide-pages.ts');
 
-// Only customer-facing pages belong here. README and _internal-review are deliberately excluded.
+// Only customer-facing pages belong here. README is deliberately excluded.
 const groups = [
   {
     id: 'start',
-    label: 'Start here',
+    label: 'Getting Started',
     pages: [
-      ['introduction', 'introduction.md', 'Introduction'],
-      ['concepts', 'concepts.md', 'Core concepts'],
-      ['how-it-works', 'how-it-works.md', 'Repository to production'],
-      ['getting-started', 'getting-started.md', 'Getting started'],
+      ['introduction', 'introduction.md', 'What is DeplAI?'],
+      ['getting-started', 'getting-started.md', 'Create your first application'],
+      ['workspace', 'workspace.md', 'Understanding your workspace'],
+      ['preview', 'preview.md', 'Preview your application'],
       ['why-deplai', 'why-deplai.md', 'Why DeplAI'],
     ],
   },
   {
-    id: 'services',
-    label: 'Services',
+    id: 'build',
+    label: 'Building Applications',
     pages: [
-      ['security-agent', 'agents/security-agent.md', 'Security Agent'],
-      ['dast', 'dast.md', 'DAST'],
-      ['deploy', 'agents/deploy.md', 'Deploy'],
-      ['instance-management', 'instance-management.md', 'Instance management'],
-      ['uiux-customizer', 'agents/uiux-customizer.md', 'UI/UX customizer'],
-      ['code-reviewer', 'agents/code-reviewer.md', 'Code Reviewer'],
-      ['sessions', 'sessions.md', 'Sessions'],
-      ['agents-and-workflows', 'agents-and-workflows.md', 'Agents and workflows'],
-      ['repository-intelligence', 'repository-intelligence.md', 'Repository intelligence'],
-      ['artifacts-and-state', 'artifacts-and-state.md', 'Artifacts and state'],
+      ['writing-a-good-request', 'writing-a-good-request.md', 'Writing a good request'],
+      ['how-it-works', 'how-it-works.md', 'How DeplAI builds applications'],
+      ['application-data', 'application-data.md', 'Application data and demo content'],
+      ['authentication-and-roles', 'authentication-and-roles.md', 'Authentication and roles'],
+      ['automatic-improvement', 'automatic-improvement.md', 'Automatic application improvement'],
+    ],
+  },
+  {
+    id: 'work',
+    label: 'Working With Your Application',
+    pages: [
+      ['files', 'files.md', 'Files'],
+      ['versions', 'versions.md', 'Application versions'],
+      ['checks', 'checks.md', 'Checks'],
+      ['activity', 'activity.md', 'Activity'],
+      ['download-code', 'download-code.md', 'Download code'],
+    ],
+  },
+  {
+    id: 'improve',
+    label: 'Improving an Application',
+    pages: [
+      ['request-changes', 'request-changes.md', 'Request changes'],
+      ['retry-a-build', 'retry-a-build.md', 'Retry a build'],
+      ['ask-deplai-to-fix', 'ask-deplai-to-fix.md', 'Ask DeplAI to fix'],
+      ['modify', 'modify.md', 'Modify an existing application'],
+    ],
+  },
+  {
+    id: 'quality',
+    label: 'Application Quality',
+    pages: [
+      ['application-quality', 'application-quality.md', 'Application quality'],
+    ],
+  },
+  {
+    id: 'history',
+    label: 'Projects and History',
+    pages: [
+      ['projects-and-history', 'projects-and-history.md', 'Projects, conversations, and history'],
+    ],
+  },
+  {
+    id: 'troubleshooting',
+    label: 'Troubleshooting',
+    pages: [
+      ['troubleshooting', 'troubleshooting.md', 'Troubleshooting'],
+    ],
+  },
+  {
+    id: 'faq',
+    label: 'FAQ and Reference',
+    pages: [
+      ['concepts', 'concepts.md', 'Terminology and concepts'],
+      ['glossary', 'glossary.md', 'Frequently asked questions'],
     ],
   },
   {
     id: 'account',
-    label: 'Account and models',
+    label: 'Account and Governance',
     pages: [
+      ['billing', 'billing.md', 'Plans and billing'],
       ['organizations', 'organizations.md', 'Organizations'],
-      ['billing', 'billing.md', 'Plans and credits'],
-      ['profile-usage-and-invoices', 'profile-usage-and-invoices.md', 'Profile and usage'],
-      ['security-and-data', 'security-and-data.md', 'Security and data'],
-      ['byok-models', 'byok-models.md', 'BYOK models'],
-      ['model-providers', 'model-providers.md', 'Models and providers'],
-    ],
-  },
-  {
-    id: 'help',
-    label: 'Help and reference',
-    pages: [
-      ['api-and-automation', 'api-and-automation.md', 'API and automation'],
-      ['troubleshooting', 'troubleshooting.md', 'Troubleshooting'],
-      ['glossary', 'glossary.md', 'Glossary and FAQ'],
-      ['design-principles', 'design-principles.md', 'Design principles'],
-      ['platform-architecture', 'platform-architecture.md', 'Platform architecture'],
-      ['production-operations', 'production-operations.md', 'Production operations'],
-      ['future-direction', 'future-direction.md', 'Future direction'],
+      ['security-and-data', 'security-and-data.md', 'Security and data handling'],
     ],
   },
 ];

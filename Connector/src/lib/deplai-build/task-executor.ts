@@ -1,15 +1,16 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { SkillRegistryError, assertKnownSkills, skillPromptReport, type ProjectIntelligence, type SkillInjectionReport, type SkillPromptReport, type SkillSelectionQuery } from './agent-context';
-import type { AgentManifest, AgentToolName } from './agent-contract';
+import type { AgentExecutionPolicy, AgentManifest, AgentToolName } from './agent-contract';
 import type { AgentModel } from './agent-model';
-import { assertProductionRuntime, createProductionAgentRuntime } from './agent-runtime';
+import { assertProductionRuntime, createProductionAgentRuntime, resolveSpecialistRuntimeKind, type SpecialistRuntimeKind } from './agent-runtime';
 import { isSecretPath } from './agent-tools';
 import { compileAppSpec, type AppSpec } from './app-spec';
 import { designArchitecture, type ArchitectureArtifact } from './architect';
 import { HARNESS_MODEL } from './build-harness';
-import { commitWorktree } from './project-revision';
+import { readSourceTree, sourceDigest } from './project-revision';
+import type { RevisionRecorder } from './revision-store';
 import { compileImplementationPlan, contractFiles, specialistBriefing, taskRecoveryDecision, type ImplementationPlan } from './task-compiler';
 import type { BuildScope } from './contracts';
 import { draftProduct } from './product-analyst';
@@ -17,7 +18,7 @@ import { resolveRepairSkills } from './skill-resolution';
 import { buildTaskGraph, type BuildTask, type SpecialistRole } from './task-graph';
 import type { AgentHandoff } from './agent-context';
 import { resolveOutputBudget } from '../ai-platform/output-budget';
-import type { AgentBudgetTrace } from './agent-contract';
+import type { AgentBudgetTrace, SpecialistLifecycleTrace } from './agent-contract';
 import { boundedVerificationSummary, type VerificationTrace } from './verification-state';
 import { noticeFromRuntime, type ActivityNotice, type RuntimeActivityEvent } from './execution-progress';
 
@@ -55,7 +56,7 @@ export type TaskAgentTrace = {
   skillInjections: SkillInjectionReport[];
   resolvedTools: string[];
   model: string;
-  runtime: 'pi-agent';
+  runtime: SpecialistRuntimeKind;
   modelCalls: number;
   inputTokens: number;
   outputTokens: number;
@@ -92,6 +93,19 @@ export type TaskAgentTrace = {
   completionRejectionReasons: string[];
   staleInvalidations: number;
   repeatedActionFingerprints: string[];
+  toolObservations?: Array<{ turn: number; tool: string; target: string | null; result: string }>;
+  classifiedComplexity: AgentExecutionPolicy['complexity'];
+  resolvedMaxIterations: number;
+  resolvedToolBudget: number;
+  resolvedTimeoutMs: number;
+  resolvedTokenBudget: number;
+  resolvedOutputTokenBudget: number;
+  policySource: AgentExecutionPolicy['policySource'];
+  lifecycle?: SpecialistLifecycleTrace;
+  /** Durable revision captured when the task settled; its verification runs verified this source. */
+  sourceRevisionId?: string | null;
+  /** Set when a seeded fix build reused the parent's verified task instead of rerunning it. */
+  carriedFrom?: string | null;
 };
 
 export class AgentTaskFailure extends Error {
@@ -121,6 +135,7 @@ export type ExecuteBuildTaskInput = {
   handoff?: AgentHandoff | null;
   briefing?: string;
   repair?: boolean;
+  resumeFailure?: string;
   compactionBytes?: number;
   onActivity?: (notice: ActivityNotice) => void | Promise<void>;
   signal?: AbortSignal;
@@ -139,36 +154,58 @@ const MEDIUM_SPECIALISTS = new Set([
 ]);
 
 export type TaskComplexityClass = 'analysis' | 'small' | 'medium' | 'large' | 'repair';
+export type TaskExecutionPolicy = AgentExecutionPolicy;
+
+const KNOWN_COMPLEXITY = new Set<TaskComplexityClass>(['analysis', 'small', 'medium', 'large', 'repair']);
 
 /** One model turn is one iteration. Tool calls inside the turn count only against the tool budget. */
 const ITERATION_LIMITS: Record<TaskComplexityClass, number> = { analysis: 8, small: 8, medium: 12, large: 16, repair: 12 };
 const TIMEOUT_LIMITS_MS: Record<TaskComplexityClass, number> = { analysis: 120_000, small: 180_000, medium: 300_000, large: 600_000, repair: 300_000 };
 const TOOL_LIMITS: Record<TaskComplexityClass, number> = { analysis: 20, small: 20, medium: 40, large: 60, repair: 40 };
 
-export function classifyTaskComplexity(task: { specialist: string; objective: string; expected_artifacts?: string[] }, repair = false): TaskComplexityClass {
-  if (repair || task.specialist === 'debug-repair') return 'repair';
+export function classifyTaskComplexity(task: { specialist: string; objective: string; expected_artifacts?: string[]; complexity?: string }, _repair = false): TaskComplexityClass {
+  if (task.specialist === 'debug-repair') return 'repair';
+  if (isKnownComplexity(task.complexity) && task.complexity !== 'repair') return task.complexity;
   if (ANALYSIS_SPECIALISTS.has(task.specialist)) return 'analysis';
   if (LARGE_SPECIALISTS.has(task.specialist) || (task.expected_artifacts?.length ?? 0) >= 3 || /implement|interface|endpoint|schema/.test(task.objective.toLowerCase())) return 'large';
   if (MEDIUM_SPECIALISTS.has(task.specialist)) return 'medium';
   return 'small';
 }
 
-export function taskRuntimeLimits(task: { specialist: string; objective: string; expected_artifacts?: string[] }, repair = false) {
-  const complexity = classifyTaskComplexity(task, repair);
+/**
+ * Resolve the attempt budget once.
+ * A retry of the same specialist task keeps that task's complexity.
+ * `repair` selects the repair budget only for a debug-repair task.
+ */
+export function resolveTaskExecutionPolicy(task: { specialist: string; objective: string; expected_artifacts?: string[]; complexity?: string }, repair = false): TaskExecutionPolicy {
+  const dedicatedRepair = task.specialist === 'debug-repair';
+  const explicit = !dedicatedRepair && isKnownComplexity(task.complexity) && task.complexity !== 'repair' ? task.complexity : null;
+  const complexity = dedicatedRepair ? 'repair' : explicit ?? classifyTaskComplexity(task, false);
+  const policySource = dedicatedRepair ? 'repair-task' : explicit ? 'task-complexity' : 'specialist-classification';
   return {
     complexity,
     maxIterations: ITERATION_LIMITS[complexity],
-    timeoutMs: TIMEOUT_LIMITS_MS[complexity],
     toolBudget: TOOL_LIMITS[complexity],
+    timeoutMs: TIMEOUT_LIMITS_MS[complexity],
     tokenBudget: TASK_TOKEN_BUDGET,
-    outputTokens: taskOutputTokenBudget(task, repair),
+    outputTokenBudget: taskOutputTokenBudget(task, dedicatedRepair || repair && dedicatedRepair),
+    policySource,
   };
 }
 
-export function taskOutputTokenBudget(task: { specialist: string; objective: string; expected_artifacts?: string[] }, repair = false): number {
-  if (repair || task.specialist === 'debug-repair') return 16_384;
+export function taskRuntimeLimits(task: { specialist: string; objective: string; expected_artifacts?: string[]; complexity?: string }, repair = false) {
+  const policy = resolveTaskExecutionPolicy(task, repair);
+  return { ...policy, outputTokens: policy.outputTokenBudget };
+}
+
+function isKnownComplexity(value: string | undefined): value is TaskComplexityClass {
+  return Boolean(value && KNOWN_COMPLEXITY.has(value as TaskComplexityClass));
+}
+
+export function taskOutputTokenBudget(task: { specialist: string; objective: string; expected_artifacts?: string[]; complexity?: string }, repair = false): number {
+  if (task.specialist === 'debug-repair' || repair && task.specialist === 'debug-repair') return 16_384;
   if (['product-analyst', 'system-architect', 'architecture-critic', 'ux-director', 'independent-verifier', 'visual-qa', 'security-engineer', 'repository-analyst'].includes(task.specialist)) return 2_048;
-  if (['frontend-engineer', 'backend-engineer', 'database-architect', 'queue-worker-engineer'].includes(task.specialist) || (task.expected_artifacts?.length ?? 0) >= 3 || /implement|interface|endpoint|schema/.test(task.objective.toLowerCase())) return 16_384;
+  if (task.complexity === 'large' || ['frontend-engineer', 'backend-engineer', 'database-architect', 'queue-worker-engineer'].includes(task.specialist) || (task.expected_artifacts?.length ?? 0) >= 3 || /implement|interface|endpoint|schema/.test(task.objective.toLowerCase())) return 16_384;
   return 8_192;
 }
 
@@ -192,6 +229,13 @@ export function formatTaskTrace(trace: TaskAgentTrace): string {
     '',
     `task_id: ${trace.taskId}`,
     `specialist: ${trace.specialist}`,
+    `classified_complexity: ${trace.classifiedComplexity}`,
+    `policy_source: ${trace.policySource}`,
+    `resolved_max_iterations: ${trace.resolvedMaxIterations}`,
+    `resolved_tool_budget: ${trace.resolvedToolBudget}`,
+    `resolved_timeout_ms: ${trace.resolvedTimeoutMs}`,
+    `resolved_token_budget: ${trace.resolvedTokenBudget}`,
+    `resolved_output_token_budget: ${trace.resolvedOutputTokenBudget}`,
     `conversation_id: ${trace.conversationId}`,
     `build_spec: ${trace.buildSpecId}@${trace.buildSpecVersion}`,
     `execution_id: ${trace.executionId}`,
@@ -254,7 +298,24 @@ export async function executeBuildTask(input: ExecuteBuildTaskInput): Promise<{ 
   if (input.signal?.aborted) throw new AgentTaskFailure('Agent cancelled', 'AGENT_CANCELLED');
   const started = Date.now();
   const task = input.task;
-  const limits = taskRuntimeLimits(task, Boolean(input.repair));
+  const { policy, base } = traceBase(input, task, Boolean(input.repair));
+  let skills: string[] = [];
+  try {
+    if (!task?.id || !task.specialist || !task.objective) throw new AgentTaskFailure(`Task ${task?.id || 'unknown'} is incomplete`, 'INVALID_TASK');
+    skills = assertKnownSkills(task.required_skills ?? []);
+    if (input.repair && !skills.length) throw new SkillRegistryError('Repair task has no applicable skills');
+  } catch (error) {
+    const code = error instanceof SkillRegistryError ? error.code : error instanceof AgentTaskFailure ? error.code : 'INVALID_TASK';
+    const trace = emptyTrace(base, code === 'UNKNOWN_SKILL' || code === 'SKILL_LIMIT' ? 'blocked' : 'failed', code);
+    note(trace);
+    return { status: trace.status, code, text: error instanceof Error ? error.message : 'Task failed', trace, handoff: null, manifestSkills: skills };
+  }
+  return executeValidatedTask(input, task, policy, base, skills, started);
+}
+
+function traceBase(input: { conversationId: string; buildSpecId: string; buildSpecVersion: number; executionId: string; modelName?: string }, task: BuildTask, repair: boolean) {
+  const policy = resolveTaskExecutionPolicy(task, repair);
+  const limits = { ...policy, outputTokens: policy.outputTokenBudget };
   const outputBudget = resolveOutputBudget({
     taskRequested: limits.outputTokens,
     providerMax: null,
@@ -269,7 +330,7 @@ export async function executeBuildTask(input: ExecuteBuildTaskInput): Promise<{ 
     executionId: input.executionId,
     requiredSkills: [...(task.required_skills ?? [])],
     model: input.modelName || HARNESS_MODEL,
-    runtime: 'pi-agent' as const,
+    runtime: 'legacy' as SpecialistRuntimeKind,
     maxOutputTokens: limits.outputTokens,
     requestedOutputTokens: outputBudget.requestedOutputTokens,
     providerMaxOutputTokens: outputBudget.providerMaxOutputTokens,
@@ -292,19 +353,38 @@ export async function executeBuildTask(input: ExecuteBuildTaskInput): Promise<{ 
     completionRejectionReasons: [] as string[],
     staleInvalidations: 0,
     repeatedActionFingerprints: [] as string[],
+    classifiedComplexity: policy.complexity,
+    resolvedMaxIterations: policy.maxIterations,
+    resolvedToolBudget: policy.toolBudget,
+    resolvedTimeoutMs: policy.timeoutMs,
+    resolvedTokenBudget: policy.tokenBudget,
+    resolvedOutputTokenBudget: policy.outputTokenBudget,
+    policySource: policy.policySource,
   };
-  let skills: string[] = [];
-  try {
-    if (!task?.id || !task.specialist || !task.objective) throw new AgentTaskFailure(`Task ${task?.id || 'unknown'} is incomplete`, 'INVALID_TASK');
-    skills = assertKnownSkills(task.required_skills ?? []);
-    if (input.repair && !skills.length) throw new SkillRegistryError('Repair task has no applicable skills');
-  } catch (error) {
-    const code = error instanceof SkillRegistryError ? error.code : error instanceof AgentTaskFailure ? error.code : 'INVALID_TASK';
-    const trace = emptyTrace(base, code === 'UNKNOWN_SKILL' || code === 'SKILL_LIMIT' ? 'blocked' : 'failed', code);
-    note(trace);
-    return { status: trace.status, code, text: error instanceof Error ? error.message : 'Task failed', trace, handoff: null, manifestSkills: skills };
+  return { policy, base };
+}
+
+type TraceBase = ReturnType<typeof traceBase>['base'];
+
+/** Trace for a task reused unchanged from the parent execution: no model work, and the verification runs stay bound to the parent's revision. */
+function carriedTaskTrace(input: { conversationId: string; buildSpecId: string; buildSpecVersion: number; executionId: string; modelName?: string }, task: BuildTask, carried: CarriedTask, parentExecutionId: string): TaskAgentTrace {
+  const { base } = traceBase(input, task, false);
+  return {
+    ...emptyTrace({ ...base, verificationRuns: carried.verificationRuns }, 'completed', ''),
+    code: undefined,
+    verification: 'PASS',
+    sourceRevisionId: carried.sourceRevisionId,
+    carriedFrom: parentExecutionId,
+  };
+}
+
+async function executeValidatedTask(input: ExecuteBuildTaskInput, task: BuildTask, policy: ReturnType<typeof traceBase>['policy'], base: TraceBase, skills: string[], started: number): Promise<{ status: 'completed' | 'failed' | 'blocked'; code?: string; text: string; trace: TaskAgentTrace; handoff: AgentHandoff | null; manifestSkills: string[] }> {
+  const absent: string[] = [];
+  for (const relative of task.expected_artifacts) {
+    const file = await lstat(path.join(input.worktreeRoot, ...relative.split('/'))).catch(() => null);
+    if (!file?.isFile()) absent.push(relative);
   }
-  const instruction = taskInstruction(input, skills);
+  const instruction = taskInstruction(input, skills, absent);
   let skillReport: SkillPromptReport;
   try {
     skillReport = await skillPromptReport(skills, 20_000, skillQuery(input, instruction));
@@ -324,7 +404,17 @@ export async function executeBuildTask(input: ExecuteBuildTaskInput): Promise<{ 
   }
   const project = projectFor(input, instruction);
   const sections: TaskAgentTrace['contextSections'] = [];
+  let runtimeKind: SpecialistRuntimeKind;
+  try {
+    runtimeKind = resolveSpecialistRuntimeKind(process.env, task.specialist);
+  } catch (error) {
+    const trace = emptyTrace(base, 'blocked', 'AGENT_RUNTIME_INVALID', skillReport.bytes, skills, skillReport.injections);
+    note(trace);
+    return { status: 'blocked', code: 'AGENT_RUNTIME_INVALID', text: error instanceof Error ? error.message : 'Invalid agent runtime', trace, handoff: null, manifestSkills: skills };
+  }
+  base.runtime = runtimeKind;
   const runtime = createProductionAgentRuntime({
+    runtimeKind,
     model: input.model,
     outputTokenBudget: base.maxOutputTokens,
     completion: {
@@ -332,8 +422,13 @@ export async function executeBuildTask(input: ExecuteBuildTaskInput): Promise<{ 
       acceptanceCriteria: [...task.acceptance_criteria],
       verificationCommands: task.verification_commands.map(command => command.join(' ')),
       verificationArgv: task.verification_commands.map(command => [...command]),
+      verificationPlan: [...(task.verification_plan ?? [])],
+      contracts: [...(task.required_contracts ?? [])],
+      persistence: persistenceLock(input),
     },
     compactionBytes: input.compactionBytes,
+    resumeExisting: Boolean(input.repair),
+    resumeFailure: input.resumeFailure ?? '',
     signal: input.signal,
     onPrompt: meta => {
       sections.splice(0, sections.length, ...meta.sections);
@@ -358,10 +453,11 @@ export async function executeBuildTask(input: ExecuteBuildTaskInput): Promise<{ 
     allowedTools: tools,
     forbiddenTools: [],
     skills,
-    maxIterations: limits.maxIterations,
-    timeoutMs: limits.timeoutMs,
-    tokenBudget: limits.tokenBudget,
-    toolBudget: limits.toolBudget,
+    maxIterations: policy.maxIterations,
+    timeoutMs: policy.timeoutMs,
+    tokenBudget: policy.tokenBudget,
+    toolBudget: policy.toolBudget,
+    executionPolicy: policy,
   };
   const sessionId = await runtime.createSession(manifest, project);
   let handoff: AgentHandoff | null = null;
@@ -370,8 +466,17 @@ export async function executeBuildTask(input: ExecuteBuildTaskInput): Promise<{ 
     const usage = result.usage ?? { modelCalls: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0, toolCalls: 0, filesRead: [], filesChanged: [] };
     const artifacts = await verifyArtifacts(input.worktreeRoot, task, usage.filesChanged);
     const verification = commandVerificationLabel(artifacts, result.verification, task.verification_commands.length);
-    let status: TaskAgentTrace['status'] = result.status === 'completed' ? 'completed' : result.code === 'VERIFICATION_UNAVAILABLE' ? 'blocked' : 'failed';
+    let status: TaskAgentTrace['status'] = result.status === 'completed' ? 'completed' : result.code === 'VERIFICATION_UNAVAILABLE' || result.code === 'IMPLEMENTATION_BLOCKED' ? 'blocked' : 'failed';
     let code = result.code;
+    const frontendCandidate = task.specialist === 'frontend-engineer'
+      && task.verification_commands.length === 0
+      && artifacts === 'PASS'
+      && usage.filesChanged.some(file => file.startsWith('apps/web/'))
+      && (result.code === 'AGENT_NON_PROGRESS' || result.code === 'ITERATION_LIMIT' || result.code === 'TOKEN_BUDGET_EXCEEDED' || result.code === 'IMPLEMENTATION_DECISION_REQUIRED');
+    if (frontendCandidate) {
+      status = 'completed';
+      code = undefined;
+    }
     if (status === 'completed' && verification === 'FAIL') {
       status = 'failed';
       code = code || 'MISSING_ARTIFACT';
@@ -384,7 +489,7 @@ export async function executeBuildTask(input: ExecuteBuildTaskInput): Promise<{ 
       status = 'failed';
       code = 'NO_IMPLEMENTATION';
     }
-    if (status === 'completed') handoff = await runtime.handoff(sessionId);
+    if (status === 'completed' && result.status === 'completed') handoff = await runtime.handoff(sessionId);
     const trace: TaskAgentTrace = {
       ...base,
       ...budgetFields(result.budget),
@@ -402,17 +507,26 @@ export async function executeBuildTask(input: ExecuteBuildTaskInput): Promise<{ 
       toolCalls: usage.toolCalls,
       filesRead: usage.filesRead,
       filesChanged: usage.filesChanged,
-      verification: status === 'completed' ? verification : verification === 'NOT_RUN' ? 'NOT_RUN' : 'FAIL',
+      verification: frontendCandidate ? 'NOT_RUN' : status === 'completed' ? verification : verification === 'NOT_RUN' ? 'NOT_RUN' : 'FAIL',
       verificationRuns: result.verification ?? [],
       completionRejectionReasons: result.completionRejectionReasons ?? [],
       staleInvalidations: result.staleInvalidations ?? 0,
       repeatedActionFingerprints: result.repeatedActionFingerprints ?? [],
+      toolObservations: (result.progressObservations ?? []).map(({ turn, tool, target, result: outcome }) => ({ turn, tool, target, result: outcome })),
+      classifiedComplexity: policy.complexity,
+      resolvedMaxIterations: policy.maxIterations,
+      resolvedToolBudget: policy.toolBudget,
+      resolvedTimeoutMs: policy.timeoutMs,
+      resolvedTokenBudget: policy.tokenBudget,
+      resolvedOutputTokenBudget: policy.outputTokenBudget,
+      policySource: policy.policySource,
+      lifecycle: result.lifecycle,
       status,
       code,
       contextSections: [...sections],
     };
     note(trace);
-    return { status, code, text: result.text, trace, handoff, manifestSkills: [...skills] };
+    return { status, code, text: frontendCandidate ? 'Frontend source candidate is ready for the production build and browser verification gate.' : result.text, trace, handoff, manifestSkills: [...skills] };
   } finally {
     await runtime.destroy(sessionId).catch(() => undefined);
   }
@@ -423,20 +537,25 @@ export function createRepairTask(input: { evidence: string; architecture: Archit
   if (!skills.length) throw new SkillRegistryError('Repair task has no applicable skills');
   const paths = input.allowedPaths.filter(item => item && !item.includes('..'));
   if (!paths.length) throw new Error('Repair task has no write boundary');
+  const backend = input.architecture.components.backend;
+  const fastapi = Boolean(backend?.selected && /fastapi/i.test(backend.technology ?? ''));
+  const touchesApi = paths.some(item => item === 'apps/api' || item.startsWith('apps/api/') || item === 'apps');
+  const verification = fastapi && touchesApi ? [['python', '-m', 'py_compile', 'apps/api/main.py'], ['python-static', 'apps/api']] : [];
   return {
     id: `task-repair-${input.attempt}`,
     title: 'Repair the failing implementation',
-    objective: `Repair only the reported failure. ${input.evidence}`.trim(),
+    objective: `Repair only the reported failure by changing the implicated generated source. Deplai reruns the authoritative deterministic checks after your edit. ${input.evidence}`.trim(),
     specialist: 'debug-repair',
     dependencies: [],
     input_artifacts: [],
-    read_paths: paths,
+    read_paths: [...paths, '.deplai/contracts'],
     write_paths: paths,
     required_skills: skills,
     required_tools: ['read', 'edit'],
     expected_artifacts: [],
     acceptance_criteria: ['repair-keeps-the-approved-product'],
-    verification_commands: [['node', '--test']],
+    verification_commands: verification,
+    ...(verification.length ? { verification_plan: ['Python compile', 'Dependency integrity and Ruff correctness checks'] } : {}),
     rollback_boundary: paths[0],
     parallel: false,
     checkpoint_required: true,
@@ -459,9 +578,12 @@ export async function runProductionImplementation(input: {
   seedFiles: Record<string, string>;
   onActivity?: (notice: ActivityNotice) => void | Promise<void>;
   signal?: AbortSignal;
+  recordRevision?: RevisionRecorder;
+  seed?: ImplementationSeed;
 }): Promise<{ files: Record<string, string>; preview: string; traces: TaskAgentTrace[]; architecture: ArchitectureArtifact; revision: string; scope: BuildScope }> {
   const app = compileAppSpec({ request: input.request, constraints: input.constraints });
   if (app.profile === 'application') return runApplicationBuild(input, app);
+  if (input.seed) throw new AgentTaskFailure('A fix build can only continue an application revision.', 'SEED_PROFILE_MISMATCH');
   const product = draftProduct(input.request);
   const designed = designArchitecture({ product, policy: 'FREE_GREENFIELD', previewCapabilities: ['next', 'postgres', 'redis', 'bullmq', 'kafka', 's3', 'websocket', 'sse'] });
   const graph = buildTaskGraph(product, designed.architecture);
@@ -512,6 +634,8 @@ export async function runProductionImplementation(input: {
         onActivity: input.onActivity,
         signal: input.signal,
       });
+      const settled = await input.recordRevision?.(result.status === 'completed' ? 'task' : 'failed', task.id);
+      result.trace.sourceRevisionId = settled?.revisionId ?? null;
       traces.push(result.trace);
       if (result.status !== 'completed') {
         const reason = result.text && result.text !== result.code ? `${result.code || result.status}: ${result.text}` : (result.code || result.status);
@@ -537,24 +661,16 @@ export async function runProductionImplementation(input: {
 }
 
 export async function readWorktreeFiles(root: string): Promise<Record<string, string>> {
-  const files: Record<string, string> = {};
-  const walk = async (relative: string) => {
-    const dir = path.join(root, ...relative.split('/').filter(Boolean));
-    const entries = await readdir(dir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (entry.name === 'node_modules' || entry.name === '.git' || entry.isSymbolicLink()) continue;
-      const next = relative ? `${relative}/${entry.name}` : entry.name;
-      if (isSecretPath(next)) continue;
-      if (entry.isDirectory()) await walk(next);
-      else if (entry.isFile()) {
-        const bytes = await readFile(path.join(dir, entry.name));
-        if (bytes.length > 200_000 || bytes.includes(0)) continue;
-        files[next] = bytes.toString('utf8');
-      }
-    }
-  };
-  await walk('');
-  return files;
+  return (await readSourceTree(root)).files;
+}
+
+function persistenceLock(input: ExecuteBuildTaskInput): 'postgres' | null {
+  const briefing = input.briefing ?? '';
+  const summary = input.architectureSummary ?? '';
+  const locked = /Locked database:\s*postgres\b[^\n]*locked=true/i.test(briefing);
+  if (locked) return 'postgres';
+  if (input.task.specialist === 'backend-engineer' && /postgres/i.test(`${briefing}\n${summary}`)) return 'postgres';
+  return null;
 }
 
 function skillQuery(input: ExecuteBuildTaskInput, instruction: string): SkillSelectionQuery {
@@ -646,7 +762,7 @@ function uniquePaths(paths: string[]): string[] {
   return unique;
 }
 
-function taskInstruction(input: ExecuteBuildTaskInput, skills: string[]): string {
+function taskInstruction(input: ExecuteBuildTaskInput, skills: string[], absent: string[]): string {
   const task = input.task;
   const lines = [
     `Task ${task.id}`,
@@ -658,17 +774,24 @@ function taskInstruction(input: ExecuteBuildTaskInput, skills: string[]): string
     ...task.acceptance_criteria.map(item => `- ${item}`),
     'Verification commands:',
     ...(task.verification_commands.length ? task.verification_commands.map(command => `- ${command.join(' ')}`) : ['- none']),
-    'The runtime executes required verification commands before it accepts complete_task. A command that has not run does not count as passed.',
-    'Implement the expected artifacts, then call complete_task. The runtime runs verification when complete_task is called. A prose summary does not finish the task.',
+    'Verification plan:',
+    ...(task.verification_plan?.length ? task.verification_plan.map(item => `- ${item}`) : ['- none']),
+    ...(task.verification_commands.length
+      ? ['Call verify_task to run required verification. It does not finish the task. Repair failures and call verify_task again.', 'Call complete_task only after the expected artifacts exist and verification has passed. A check that has not run is not a pass.']
+      : ['Change the implicated source, then call complete_task. Deplai runs the deterministic verifier immediately after this task; do not create a test file as proof.']),
     'If an expected file is missing, create it inside the write boundary after one look. Do not repeat a read that already reported the file missing.',
     `Conversation: ${input.conversationId}`,
     `Build spec: ${input.buildSpecId} version ${input.buildSpecVersion}`,
     `Execution: ${input.executionId}`,
   ];
   if (task.expected_artifacts.includes('database/schema.sql')) {
-    lines.push('database/schema.sql may be absent on a greenfield build. After one missing-file read, write database/schema.sql. Do not keep searching for a migration tool, an ORM, or another schema path. When verification names database/schema.test.js, write that test so it reads database/schema.sql and checks the CREATE TABLE statements, then call complete_task.');
+    lines.push('database/schema.sql may be absent on a greenfield build. After one missing-file read, write database/schema.sql. The control plane verifies it in real PostgreSQL; a generated schema test is optional.');
+  }
+  if (task.expected_artifacts.includes('apps/api/main.py')) {
+    lines.push('apps/api/main.py and apps/api/requirements.txt may be absent on a greenfield build. Write those executable files on the first editing turn from the briefing. The control plane verifies the API and persistence; generated pytest is optional.');
   }
   if (input.briefing) lines.push(input.briefing);
+  if (absent.length) lines.push(`These expected artifacts are missing in the current worktree: ${absent.join(', ')}. Write the first missing file before another contract read or repository search. Existing expected artifacts can be refined after the missing files exist.`);
   if (input.handoff) {
     const shared = input.handoff.skills.filter(skill => skills.includes(skill));
     const compact = input.handoff.compact;
@@ -758,12 +881,21 @@ async function runApplicationBuild(input: {
   seedFiles: Record<string, string>;
   onActivity?: (notice: ActivityNotice) => void | Promise<void>;
   signal?: AbortSignal;
+  recordRevision?: RevisionRecorder;
+  seed?: ImplementationSeed;
 }, app: AppSpec): Promise<{ files: Record<string, string>; preview: string; traces: TaskAgentTrace[]; architecture: ArchitectureArtifact; revision: string; scope: BuildScope }> {
   const plan = compileImplementationPlan(app);
   if (plan.blocked || !plan.artifact) throw new AgentTaskFailure(plan.blocked || 'BLOCKED_UNSUPPORTED_ARCHITECTURE', 'BLOCKED_UNSUPPORTED_ARCHITECTURE');
-  await writeSeed(input.root, { ...input.seedFiles, ...contractFiles(plan) });
-  const committed = await commitWorktree(input.root, `Deplai contracts for ${input.executionId}`).catch(() => null);
-  const revision = committed?.sha ?? createHash('sha256').update(JSON.stringify(contractFiles(plan))).digest('hex');
+  const contracts = contractFiles(plan);
+  let carryable = false;
+  if (input.seed) {
+    await input.seed.materialize(input.root);
+    const inherited = await readWorktreeFiles(input.root);
+    carryable = Object.entries(contracts).every(([name, contents]) => inherited[name] === contents);
+  }
+  await writeSeed(input.root, { ...input.seedFiles, ...contracts });
+  const captured = await input.recordRevision?.('contracts');
+  const revision = captured?.revisionId ?? sourceDigest(await readWorktreeFiles(input.root));
   const scope = buildScope(input.userId, input.organizationId, input.buildSpecId, input.executionId);
   const pending = plan.tasks.filter(task => IMPLEMENTATION.has(task.specialist));
   const pendingIds = new Set(pending.map(task => task.id));
@@ -771,21 +903,46 @@ async function runApplicationBuild(input: {
   const traces: TaskAgentTrace[] = [];
   let handoff: AgentHandoff | null = null;
   const taskSnapshot = () => pending.map(task => ({ id: task.id, title: task.title, specialist: task.specialist, status: done.has(task.id) ? 'completed' as const : 'queued' as const }));
+  // A carried task was verified against the parent's revision under identical contracts; the
+  // preview and Ready gates still re-verify the whole application built on top of it.
+  if (input.seed && carryable) {
+    for (const carried of input.seed.carriedTasks) {
+      const task = pending.find(item => item.id === carried.taskId);
+      if (!task || carried.taskId === input.seed.failedTaskId || carried.specialist !== task.specialist) continue;
+      done.add(carried.taskId);
+      traces.push(carriedTaskTrace(input, task, carried, input.seed.parentExecutionId));
+    }
+  }
   await input.onActivity?.({ checkpoint: 'task_graph', activity: 'preparing', tasks: taskSnapshot() });
   while (done.size < pending.length) {
     if (input.signal?.aborted) throw new AgentTaskFailure('Agent cancelled', 'AGENT_CANCELLED', traces);
     const ready = pending.filter(task => !done.has(task.id) && task.dependencies.every(id => !pendingIds.has(id) || done.has(id)));
     if (!ready.length) throw new AgentTaskFailure('Implementation tasks are blocked by a dependency cycle', 'TASK_CYCLE', traces);
     for (const task of ready) {
+      const publish = async (taskStatus: 'running' | 'retrying' | 'verifying' | 'completed') => {
+        await input.onActivity?.({
+          checkpoint: taskStatus === 'verifying' ? 'verifying' : 'implementing',
+          activity: taskStatus === 'completed' ? 'model_responded' : taskStatus === 'verifying' ? 'verification_running' : 'preparing',
+          taskId: task.id,
+          specialist: task.specialist,
+          taskTitle: task.title,
+          taskStatus,
+          tasks: taskSnapshot().map(item => item.id === task.id ? { ...item, status: taskStatus } : item),
+        });
+      };
+      await publish('running');
       let attempt = 0;
-      let failure = '';
+      let failure = input.seed && task.id === input.seed.failedTaskId ? input.seed.failure : '';
       let result = await runOne(input, plan, task, scope, revision, handoff, failure);
       while (result.status !== 'completed' && taskRecoveryDecision(result.code || result.status, attempt, task.recovery?.maxAttempts ?? 1) === 'retry') {
         attempt += 1;
         failure = result.text || result.code || result.status;
+        await publish('retrying');
         result = await runOne(input, plan, task, scope, revision, handoff, failure);
       }
       result.trace.retryCount = attempt;
+      const settled = await input.recordRevision?.(result.status === 'completed' ? 'task' : 'failed', task.id);
+      result.trace.sourceRevisionId = settled?.revisionId ?? null;
       traces.push(result.trace);
       if (result.status !== 'completed') {
         const reason = result.text && result.text !== result.code ? `${result.code || result.status}: ${result.text}` : (result.code || result.status);
@@ -793,20 +950,55 @@ async function runApplicationBuild(input: {
       }
       handoff = result.handoff;
       done.add(task.id);
+      await publish('completed');
+    }
+  }
+  if (input.seed && !input.seed.failedTaskId && input.seed.failure) {
+    // The parent failed after every task passed (runtime, browser or Ready gate), so its evidence
+    // goes to one bounded repair before this build re-enters the same gates.
+    const task = createRepairTask({ evidence: input.seed.failure, architecture: plan.artifact, allowedPaths: repairWriteBoundary(input.seed.failure), attempt: 0 });
+    const result = await executeBuildTask({
+      task, model: input.model, conversationId: input.conversationId, buildSpecId: input.buildSpecId, buildSpecVersion: input.buildSpecVersion,
+      executionId: input.executionId, scope, revision, worktreeRoot: input.root, modelName: input.modelName, architectureSummary: architectureSummary(plan.artifact),
+      constraints: input.constraints, repair: true, resumeFailure: input.seed.failure, onActivity: input.onActivity, signal: input.signal,
+    });
+    const settled = await input.recordRevision?.(result.status === 'completed' ? 'repair' : 'failed', task.id);
+    result.trace.sourceRevisionId = settled?.revisionId ?? null;
+    traces.push(result.trace);
+    if (result.status !== 'completed' && !(result.code === 'ITERATION_LIMIT' && result.trace.filesChanged.length > 0)) {
+      throw new AgentTaskFailure(`Agent task ${task.id} failed: ${result.code || result.status}`, result.code || 'AGENT_FAILED', traces);
     }
   }
   const files = await readWorktreeFiles(input.root);
-  const finalized = await commitWorktree(input.root, `Deplai generated ${input.executionId}`).catch(() => null);
-  const frozen = finalized?.sha ?? contentRevision(files);
   const preview = files['apps/web/index.html'] ?? files['apps/web/app/page.tsx'] ?? files['apps/web/page.tsx'] ?? '';
-  return { files, preview, traces, architecture: plan.artifact, revision: frozen, scope };
+  return { files, preview, traces, architecture: plan.artifact, revision: sourceDigest(files), scope };
 }
 
-function contentRevision(files: Record<string, string>): string {
-  const hash = createHash('sha256');
-  for (const key of Object.keys(files).sort()) hash.update(key).update('\0').update(files[key]).update('\0');
-  return hash.digest('hex');
+/** Write boundary for a repair derived from verifier evidence. */
+export function repairWriteBoundary(evidence: string): string[] {
+  const text = evidence.toLowerCase();
+  if (text.startsWith('fastapi get /tasks contains an ambiguous sql query') || text.startsWith('fastapi write visibility race') || text.startsWith('fastapi cookie visibility race')) return ['apps/api'];
+  if (text.includes('fastapi get /tasks does not return persisted task assignments')) return ['apps/api'];
+  const paths: string[] = [];
+  if (/\b(api|endpoint|openapi|fastapi)\b/.test(text)) paths.push('apps/api');
+  if (/\b(auth|role|member|admin)\b/.test(text)) paths.push('apps/auth');
+  if (/\b(schema|sql|postgres|migration)\b/.test(text)) paths.push('database');
+  if (/\b(frontend|next|browser|page|layout|css|accessibility|mobile|desktop|visual|ui)\b/.test(text) || !paths.length) paths.push('apps/web');
+  return [...new Set(paths)];
 }
+
+/** A fix build starts from a failed execution's durable revision instead of an empty worktree. */
+export type ImplementationSeed = {
+  parentExecutionId: string;
+  seedRevisionId: string;
+  materialize: (root: string) => Promise<void>;
+  carriedTasks: CarriedTask[];
+  failedTaskId: string | null;
+  failure: string;
+};
+
+/** A parent task that completed and passed verification; reused only when the contracts are unchanged. */
+export type CarriedTask = { taskId: string; specialist: string; sourceRevisionId: string | null; verificationRuns: VerificationTrace[] };
 
 async function runOne(input: {
   conversationId: string;
@@ -820,7 +1012,7 @@ async function runOne(input: {
   onActivity?: (notice: ActivityNotice) => void | Promise<void>;
   signal?: AbortSignal;
 }, plan: ImplementationPlan, task: BuildTask, scope: BuildScope, revision: string, handoff: AgentHandoff | null, failure: string) {
-  const briefing = [specialistBriefing(task, plan), failure ? `Previous attempt failed: ${failure}` : ''].filter(Boolean).join('\n');
+  const briefing = specialistBriefing(task, plan);
   return executeBuildTask({
     task,
     model: input.model,
@@ -837,6 +1029,7 @@ async function runOne(input: {
     handoff,
     briefing,
     repair: Boolean(failure),
+    resumeFailure: failure,
     onActivity: input.onActivity,
     signal: input.signal,
   });

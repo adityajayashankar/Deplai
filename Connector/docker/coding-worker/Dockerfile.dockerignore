@@ -1,0 +1,7 @@
+# Build context is Connector/. Send only what the nextjs-v1 images copy.
+**
+!templates/nextjs-v1/package.json
+!templates/nextjs-v1/package-lock.json
+!docker/coding-worker/package.json
+!docker/coding-worker/package-lock.json
+!docker/coding-worker/dist/entry.mjs

@@ -103,12 +103,13 @@ export type ActivityNotice = {
 };
 
 export type RuntimeActivityEvent = {
-  kind: 'model' | 'model_done' | 'retry' | 'tool' | 'file' | 'verification';
+  kind: 'model' | 'model_done' | 'retry' | 'tool' | 'file' | 'verification' | 'phase';
   tool?: string;
   target?: string | null;
   attempt?: number;
   attemptLimit?: number;
   verification?: 'running' | 'passed' | 'failed';
+  phase?: 'implementing' | 'verifying' | 'repairing' | 'finalizing';
 };
 
 export type Liveness = 'alive' | 'delayed' | 'stale' | 'terminal' | 'idle';
@@ -272,7 +273,7 @@ export function closeProgress(
     if (task.id === (input.failure?.taskId || base.activeTask?.id)) {
       return { ...task, status: input.status === 'paused' ? 'blocked' as const : input.status, activity: null };
     }
-    return task.status === 'running' || task.status === 'verifying' || task.status === 'retrying'
+    return task.status === 'running' || task.status === 'verifying' || task.status === 'repairing' || task.status === 'retrying'
       ? { ...task, status: 'queued' as const, activity: null }
       : task;
   });
@@ -326,22 +327,39 @@ export function classifyLiveness(progress: Pick<ExecutionProgress, 'status' | 'l
 }
 
 export function noticeFromRuntime(task: { id: string; title: string; specialist: string }, event: RuntimeActivityEvent, repair = false): ActivityNotice {
-  const checkpoint: ExecutionPhase = repair ? 'repairing' : event.kind === 'verification' ? 'verifying' : 'implementing';
+  const phase = event.phase;
+  const checkpoint: ExecutionPhase = phase === 'verifying' || phase === 'finalizing'
+    ? 'verifying'
+    : phase === 'repairing' || phase === 'implementing'
+      ? 'implementing'
+      : repair
+        ? 'repairing'
+        : event.kind === 'verification'
+          ? 'verifying'
+          : 'implementing';
+  const taskStatus: ActivityNotice['taskStatus'] = phase === 'repairing'
+    ? 'repairing'
+    : phase === 'verifying' || phase === 'finalizing' || event.kind === 'verification'
+      ? 'verifying'
+      : 'running';
   const base: ActivityNotice = {
     checkpoint,
     taskId: task.id,
     specialist: task.specialist,
     taskTitle: task.title,
-    taskStatus: event.kind === 'verification' ? 'verifying' : 'running',
+    taskStatus,
     activity: 'preparing',
     target: null,
   };
+  if (event.kind === 'phase' && phase === 'repairing') return { ...base, activity: 'verification_failed' };
+  if (event.kind === 'phase' && (phase === 'verifying' || phase === 'finalizing')) return { ...base, activity: phase === 'finalizing' ? 'verification_passed' : 'verification_running' };
+  if (event.kind === 'phase') return { ...base, activity: 'preparing' };
   if (event.kind === 'model') return { ...base, activity: 'requesting_model' };
   if (event.kind === 'model_done') return { ...base, activity: 'model_responded' };
   if (event.kind === 'retry') return { ...base, activity: 'retrying', attempt: event.attempt ?? null, attemptLimit: event.attemptLimit ?? null };
   if (event.kind === 'verification') {
     const activity: ActivityKind = event.verification === 'passed' ? 'verification_passed' : event.verification === 'failed' ? 'verification_failed' : 'verification_running';
-    return { ...base, activity, taskStatus: event.verification === 'failed' ? 'retrying' : 'verifying' };
+    return { ...base, activity, taskStatus: event.verification === 'failed' ? 'repairing' : 'verifying' };
   }
   const target = projectRelativePath(event.target);
   if (event.kind === 'file') return { ...base, activity: event.tool === 'write' ? 'writing_file' : 'editing_file', target };
@@ -524,8 +542,8 @@ function applyProgress(current: ExecutionProgress | null, signal: Extract<Progre
   const at = signal.at;
   const tasks = mergeTasks(current?.tasks ?? [], signal, at);
   const named = signal.taskId ? tasks.find((task) => task.id === signal.taskId) : null;
-  const namedActive = named && (named.status === 'running' || named.status === 'verifying' || named.status === 'retrying') ? named : null;
-  const active = namedActive ?? tasks.find((task) => task.status === 'running' || task.status === 'verifying' || task.status === 'retrying') ?? null;
+  const namedActive = named && (named.status === 'running' || named.status === 'verifying' || named.status === 'repairing' || named.status === 'retrying') ? named : null;
+  const active = namedActive ?? tasks.find((task) => task.status === 'running' || task.status === 'verifying' || task.status === 'repairing' || task.status === 'retrying') ?? null;
   const checkpoint = signal.checkpoint;
   const status = TERMINAL_STATUS.has(signal.status) ? signal.status : 'running';
   const activity = signal.activity;
@@ -576,15 +594,18 @@ function mergeTasks(existing: ExecutionTaskSnapshot[], signal: Extract<ProgressS
         id: task.id.slice(0, 80),
         title: (task.title || previous?.title || task.id).slice(0, 120),
         specialist: (task.specialist || previous?.specialist || '').slice(0, 80),
-        status: current && signal.taskStatus ? signal.taskStatus : task.status,
+        status: previous?.status === 'completed' ? 'completed' : current && signal.taskStatus ? signal.taskStatus : task.status,
         activity: current ? signal.activity : previous?.activity ?? null,
         target: current ? projectRelativePath(signal.target) : previous?.target ?? null,
         startedAt: current ? previous?.startedAt || at : previous?.startedAt ?? null,
       };
     })
-    : existing.map((task) => task.id === signal.taskId && signal.taskStatus
-      ? { ...task, status: signal.taskStatus, activity: signal.activity, target: projectRelativePath(signal.target), startedAt: task.startedAt || at }
-      : task);
+    : existing.map((task) => {
+      if (task.status === 'completed') return task;
+      return task.id === signal.taskId && signal.taskStatus
+        ? { ...task, status: signal.taskStatus, activity: signal.activity, target: projectRelativePath(signal.target), startedAt: task.startedAt || at }
+        : task;
+    });
   if (!signal.tasks?.length && signal.taskId && !listed.some((task) => task.id === signal.taskId)) {
     listed.push({
       id: signal.taskId.slice(0, 80),
@@ -852,7 +873,7 @@ function taskState(status: TaskActivityStatus, parent: TimelineState): TimelineS
   if (status === 'completed') return 'done';
   if (status === 'failed') return 'failed';
   if (status === 'blocked') return 'blocked';
-  if (status === 'running' || status === 'verifying' || status === 'retrying') return 'current';
+  if (status === 'running' || status === 'verifying' || status === 'repairing' || status === 'retrying') return 'current';
   return parent === 'done' ? 'done' : 'queued';
 }
 

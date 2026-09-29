@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { rm } from 'node:fs/promises';
+import { readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { retainedConversationRun } from './conversation-runs';
 import { ConversationAccessError } from './conversation-types';
@@ -9,13 +9,15 @@ const CANCEL_WAIT_MS = 8_000;
 
 type Slot = {
   abort: AbortController;
-  worktrees: Set<string>;
   previews: Set<string>;
   holders: number;
 };
 
 const closed = new Set<string>();
 const slots = new Map<string, Slot>();
+/** Worktrees outlive the build's work slot: a Ready build keeps its worktree for the preview runtime. */
+const worktrees = new Map<string, Set<string>>();
+const ORPHAN_AGE_MS = 6 * 60 * 60 * 1000;
 
 function keyOf(conversationId: string) {
   return conversationId.toLowerCase();
@@ -54,7 +56,7 @@ export function beginConversationWork(conversationId: string) {
   }
   let slot = slots.get(key);
   if (!slot) {
-    slot = { abort: new AbortController(), worktrees: new Set(), previews: new Set(), holders: 0 };
+    slot = { abort: new AbortController(), previews: new Set(), holders: 0 };
     slots.set(key, slot);
   }
   const current = slot;
@@ -62,7 +64,10 @@ export function beginConversationWork(conversationId: string) {
   return {
     signal: current.abort.signal,
     trackWorktree(root: string) {
-      if (trustedBuildWorktree(root)) current.worktrees.add(path.resolve(root));
+      if (!trustedBuildWorktree(root)) return;
+      const roots = worktrees.get(key) ?? new Set<string>();
+      roots.add(path.resolve(root));
+      worktrees.set(key, roots);
     },
     trackPreview(id: string) {
       if (UUID.test(id)) current.previews.add(id.toLowerCase());
@@ -79,13 +84,42 @@ export function trackedPreviews(conversationId: string) {
 }
 
 export async function discardTrackedWorktrees(conversationId: string) {
-  const slot = slots.get(keyOf(conversationId));
-  if (!slot) return;
-  for (const root of slot.worktrees) {
+  const key = keyOf(conversationId);
+  const roots = worktrees.get(key);
+  if (!roots) return;
+  for (const root of roots) {
     if (!trustedBuildWorktree(root)) continue;
     await rm(root, { recursive: true, force: true });
   }
-  slot.worktrees.clear();
+  worktrees.delete(key);
+}
+
+export function trackedWorktrees(conversationId: string) {
+  return [...(worktrees.get(keyOf(conversationId)) ?? [])];
+}
+
+/**
+ * Removes `deplai-build-*` worktrees that no live build or preview in this process tracks,
+ * e.g. left behind by a restart. Generated source is durable in the revision store, so a
+ * worktree is only a disposable checkout. Recent directories are kept in case another
+ * process is still using them.
+ */
+export async function sweepOrphanWorktrees(options: { base?: string; olderThanMs?: number; now?: number } = {}) {
+  const base = path.resolve(options.base ?? tmpdir());
+  const cutoff = (options.now ?? Date.now()) - (options.olderThanMs ?? ORPHAN_AGE_MS);
+  const tracked = new Set([...worktrees.values()].flatMap((roots) => [...roots]));
+  const removed: string[] = [];
+  const entries = await readdir(base, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !entry.name.startsWith('deplai-build-')) continue;
+    const root = path.join(base, entry.name);
+    if (tracked.has(root) || !trustedBuildWorktree(root)) continue;
+    const info = await stat(root).catch(() => null);
+    if (!info || info.mtimeMs > cutoff) continue;
+    await rm(root, { recursive: true, force: true }).catch(() => undefined);
+    removed.push(root);
+  }
+  return removed;
 }
 
 export function forgetConversationRuntime(conversationId: string) {
@@ -122,4 +156,5 @@ export function resetConversationActivity() {
   closed.clear();
   for (const slot of slots.values()) slot.abort.abort();
   slots.clear();
+  worktrees.clear();
 }

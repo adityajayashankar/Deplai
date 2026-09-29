@@ -1,4 +1,5 @@
 import type { VerificationTrace } from './verification-state';
+import type { RevisionSummary } from './revision-view';
 
 export const CONVERSATION_STATUSES = ['idle', 'preparing', 'asking', 'writing', 'done', 'blocked', 'paused'] as const;
 export type ConversationStatus = typeof CONVERSATION_STATUSES[number];
@@ -20,7 +21,8 @@ export type ConversationRecord = {
   updatedAt: string;
 };
 
-export type MessageKind = 'request' | 'understanding' | 'clarification' | 'answers' | 'milestone' | 'files' | 'completion' | 'error' | 'notice';
+/** `change` is a user's modification request for a finished build; its refId is that build's execution. */
+export type MessageKind = 'request' | 'change' | 'understanding' | 'clarification' | 'answers' | 'milestone' | 'files' | 'completion' | 'error' | 'notice';
 
 export type MessageRecord = {
   id: string;
@@ -71,7 +73,12 @@ export type ExecutionTraceRecord = {
   taskId: string;
   specialist: string;
   model: string;
-  runtime: 'pi-agent';
+  /** Rows written before runtime selection carry 'pi-agent', which was the legacy loop. */
+  runtime: 'legacy' | 'pi' | 'pi-agent';
+  /** Revision captured after this task attempt; its verification runs belong to this revision. */
+  sourceRevisionId?: string | null;
+  /** Parent execution whose unchanged result this task reused, for a targeted fix build. */
+  carriedFrom?: string | null;
   modelCalls: number;
   iterationsUsed: number;
   maxIterations: number;
@@ -96,9 +103,41 @@ export type ExecutionTraceRecord = {
   completionRejections: number;
   completionRejectionReasons: string[];
   repeatedActionFingerprints: string[];
+  /** Last tool calls of the task: turn, tool, workspace target, and result code. No tool output. */
+  toolObservations?: Array<{ turn: number; tool: string; target: string | null; result: string }>;
   durationMs: number;
   status: 'completed' | 'failed' | 'blocked';
   code?: string;
+  classifiedComplexity?: string;
+  resolvedMaxIterations?: number;
+  resolvedToolBudget?: number;
+  resolvedTimeoutMs?: number;
+  resolvedTokenBudget?: number;
+  resolvedOutputTokenBudget?: number;
+  policySource?: string;
+  lifecycle?: {
+    phaseTransitions: string[];
+    automaticVerificationCount: number;
+    manualVerificationCount: number;
+    verificationFailures: number;
+    verificationPasses: number;
+    duplicateReadSuppressions: number;
+    duplicateGrepSuppressions: number;
+    compactionCount: number;
+    workingSetSize: number;
+    turnFirstArtifactComplete: number | null;
+    turnFirstVerification: number | null;
+    turnCompletion: number | null;
+    repairEpochs?: Array<{ id: string; sourceVerificationId: string; modelTurns: number; filesChanged: string[]; dirty: boolean; closed: boolean }>;
+    verificationRunCount?: number;
+    expectedArtifacts?: string[];
+    missingArtifactsByTurn?: Array<{ turn: number; missing: string[] }>;
+    artifactSetCompleteAtTurn?: number | null;
+    artifactSetCompleteGeneration?: number | null;
+    implementationDecisionCount?: number;
+    implementationNoEditTurns?: number;
+    implementationIssueReports?: Array<{ artifact: string; classification: string }>;
+  };
 };
 
 export const EXECUTION_PHASES = [
@@ -146,7 +185,7 @@ export const ACTIVITY_KINDS = [
 ] as const;
 export type ActivityKind = typeof ACTIVITY_KINDS[number];
 
-export const TASK_ACTIVITY_STATUSES = ['queued', 'running', 'verifying', 'completed', 'retrying', 'blocked', 'failed'] as const;
+export const TASK_ACTIVITY_STATUSES = ['queued', 'running', 'verifying', 'repairing', 'completed', 'retrying', 'blocked', 'failed'] as const;
 export type TaskActivityStatus = typeof TASK_ACTIVITY_STATUSES[number];
 
 export type ExecutionTaskSnapshot = {
@@ -240,7 +279,8 @@ export type ConversationWorkspace = {
   clarifications: ClarificationRecord[];
   specs: SpecRecord[];
   executions: ExecutionRecord[];
-  files: Record<string, CodeFile[]>;
+  /** Durable source head per execution; file contents load on demand from the revision routes. */
+  revisions: Record<string, RevisionSummary | null>;
 };
 
 export type ConversationAnswer = { questionId: string; choice: string };

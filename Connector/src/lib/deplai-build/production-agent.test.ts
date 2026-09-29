@@ -14,8 +14,9 @@ import { recordedPixelCapture, type VersionedCaptureRequest } from './preview-br
 import { draftProduct } from './product-analyst';
 import { runBuildPipeline } from './build-pipeline';
 import { SKILL_REACHABILITY, resolveRepairSkills, resolveTaskSkills } from './skill-resolution';
+import { skillPromptReport } from './skill-loader';
 import { buildTaskGraph, type BuildTask } from './task-graph';
-import { createRepairTask, executeBuildTask, taskOutputTokenBudget, taskRuntimeLimits, type ExecuteBuildTaskInput } from './task-executor';
+import { createRepairTask, executeBuildTask, repairWriteBoundary, taskOutputTokenBudget, taskRuntimeLimits, type ExecuteBuildTaskInput } from './task-executor';
 import type { BuildScope } from './contracts';
 
 const scope: BuildScope = { owner_user_id: 'user1', organization_id: 'org1', project_id: 'proj1', session_id: 'sess1' };
@@ -77,6 +78,88 @@ function writer(capture: Array<{ system: string; maxTokens?: number }>): AgentMo
   } };
 }
 
+test('repair without generated test artifacts requires a material source edit', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'deplai-repair-source-'));
+  try {
+    await mkdir(path.join(root, 'apps', 'api'), { recursive: true });
+    await writeFile(path.join(root, 'apps', 'api', 'main.py'), 'status = None\n');
+    const repair = task({
+      id: 'task-repair-source',
+      specialist: 'debug-repair',
+      objective: 'Make status required in the API request.',
+      required_skills: ['api-design'],
+      write_paths: ['apps/api'],
+      expected_artifacts: [],
+      verification_commands: [],
+    });
+    const result = await execution(root, repair, { async complete(input) {
+      if (input.messages.some(message => message.role === 'tool' && message.content.startsWith('Updated'))) return done('status is required');
+      return turn({ toolCalls: [{ id: 'fix', name: 'write', arguments: { path: 'apps/api/main.py', content: 'status = "required"\n' } }] });
+    } }, { repair: true, resumeFailure: 'PATCH request.status is not required' });
+    assert.equal(result.status, 'completed', result.code);
+    assert.deepEqual(result.trace.filesChanged, ['apps/api/main.py']);
+    assert.equal(result.trace.verificationRuns.length, 0);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('a complete frontend source candidate proceeds to the runtime gate after a repeated-read stop', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'deplai-frontend-candidate-'));
+  try {
+    const frontend = task({
+      id: 'task-frontend', specialist: 'frontend-engineer', objective: 'Implement the application page.',
+      required_skills: ['nextjs'], write_paths: ['apps/web'],
+      expected_artifacts: ['apps/web/app/page.tsx', 'apps/web/app/layout.tsx', 'apps/web/package.json'],
+      verification_commands: [],
+    });
+    let calls = 0;
+    const result = await execution(root, frontend, { async complete() {
+      calls += 1;
+      if (calls === 1) return turn({ toolCalls: [
+        { id: 'page', name: 'write', arguments: { path: 'apps/web/app/page.tsx', content: 'export default function Page() { return <main>App</main>; }\n' } },
+        { id: 'layout', name: 'write', arguments: { path: 'apps/web/app/layout.tsx', content: 'export default function Layout({ children }: { children: React.ReactNode }) { return <html><body>{children}</body></html>; }\n' } },
+        { id: 'package', name: 'write', arguments: { path: 'apps/web/package.json', content: '{"scripts":{"build":"next build"}}\n' } },
+      ] });
+      return turn({ toolCalls: [{ id: `read-${calls}`, name: 'read', arguments: { path: 'apps/web/app/page.tsx' } }] });
+    } });
+    assert.equal(result.status, 'completed', result.code);
+    assert.equal(result.trace.verification, 'NOT_RUN');
+    assert.ok(result.trace.filesChanged.includes('apps/web/app/layout.tsx'));
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('a complete frontend source candidate proceeds to the runtime gate when its token budget runs out, and an incomplete one does not', async () => {
+  for (const complete of [true, false]) {
+    const root = await mkdtemp(path.join(tmpdir(), 'deplai-frontend-budget-'));
+    try {
+      const frontend = task({
+        id: 'task-frontend', specialist: 'frontend-engineer', objective: 'Implement the application page.',
+        required_skills: ['nextjs'], write_paths: ['apps/web'],
+        expected_artifacts: ['apps/web/app/page.tsx', 'apps/web/app/layout.tsx', 'apps/web/package.json'],
+        verification_commands: [],
+      });
+      let calls = 0;
+      const result = await execution(root, frontend, { async complete() {
+        calls += 1;
+        if (calls === 1) return turn({ toolCalls: [
+          { id: 'page', name: 'write', arguments: { path: 'apps/web/app/page.tsx', content: 'export default function Page() { return <main>App</main>; }\n' } },
+          ...(complete ? [
+            { id: 'layout', name: 'write', arguments: { path: 'apps/web/app/layout.tsx', content: 'export default function Layout({ children }: { children: React.ReactNode }) { return <html><body>{children}</body></html>; }\n' } },
+            { id: 'package', name: 'write', arguments: { path: 'apps/web/package.json', content: '{"scripts":{"build":"next build"}}\n' } },
+          ] : []),
+        ] });
+        return turn({ toolCalls: [{ id: `find-${calls}`, name: 'find', arguments: { path: 'apps/web', query: 'globals' } }], usage: { inputTokens: 250_000, outputTokens: 10, cachedTokens: 0 } });
+      } });
+      if (complete) {
+        assert.equal(result.status, 'completed', result.code);
+        assert.equal(result.trace.verification, 'NOT_RUN');
+      } else {
+        assert.equal(result.status, 'failed');
+        assert.equal(result.code, 'TOKEN_BUDGET_EXCEEDED');
+      }
+    } finally { await rm(root, { recursive: true, force: true }); }
+  }
+});
+
 test('required skills reach the production model request and unknown skills block the task', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'deplai-skill-'));
   const calls: Array<{ system: string; maxTokens?: number }> = [];
@@ -93,7 +176,7 @@ test('required skills reach the production model request and unknown skills bloc
       expected_artifacts: ['apps/api/route.ts'],
     }), wrapped);
     assert.equal(result.status, 'completed');
-    assert.equal(result.trace.runtime, 'pi-agent');
+    assert.equal(result.trace.runtime, 'legacy');
     assert.deepEqual(result.manifestSkills, ['api-design', 'postgres']);
     assert.equal(result.trace.modelCalls > 0, true);
     assert.match(calls[0].system, /401 means the caller is unauthenticated/);
@@ -260,6 +343,21 @@ test('architecture resolves specialist skills and repair keeps the owning skills
   const repair = createRepairTask({ evidence: 'Fix inaccessible mobile modal in Next.js', architecture: crud.architecture, allowedPaths: ['apps/web'], attempt: 1 });
   assert.deepEqual(repair.required_skills, ['nextjs', 'react', 'accessibility']);
   assert.deepEqual(resolveRepairSkills(crud.architecture, 'Fix inaccessible mobile modal in Next.js'), repair.required_skills);
+  assert.deepEqual(repair.verification_commands, []);
+  const fastapi = design('Build a task tracker. Use Next.js for the frontend, FastAPI for the backend, and PostgreSQL for persistence.');
+  assert.equal(fastapi.architecture.components.backend.technology, 'FastAPI');
+  const apiRepair = createRepairTask({ evidence: 'OpenAPI contract divergence: GET /projects handler returns 500', architecture: fastapi.architecture, allowedPaths: ['apps/api'], attempt: 2 });
+  assert.deepEqual(apiRepair.verification_commands, [['python', '-m', 'py_compile', 'apps/api/main.py'], ['python-static', 'apps/api']]);
+  assert.deepEqual(repairWriteBoundary('FastAPI GET /tasks does not return persisted task assignments. The browser selector is stale.'), ['apps/api']);
+  assert.deepEqual(repairWriteBoundary('FastAPI GET /tasks contains an ambiguous SQL query after joining assignments.'), ['apps/api']);
+  const startup = 'PREVIEW_BACKEND_START_FAILED: FastAPI process exited\nLast api log lines:\nsqlalchemy.exc.ProgrammingError: relation "tasks" does not exist\n[SQL: SELECT id FROM tasks]';
+  assert.deepEqual(resolveRepairSkills(fastapi.architecture, startup), ['fastapi', 'api-design', 'postgres']);
+  assert.deepEqual(resolveRepairSkills(fastapi.architecture, 'PREVIEW_BACKEND_START_FAILED: FastAPI process exited'), ['fastapi', 'api-design']);
+  assert.deepEqual(resolveRepairSkills(fastapi.architecture, 'PREVIEW_FRONTEND_BUILD_FAILED: next build failed'), ['nextjs', 'react', 'accessibility']);
+  for (const evidence of [startup, 'PREVIEW_FRONTEND_BUILD_FAILED: next build failed']) {
+    const skills = resolveRepairSkills(fastapi.architecture, evidence);
+    assert.ok((await skillPromptReport(skills, 20_000, { objective: evidence })).text.length <= 20_000, evidence);
+  }
   const root = await mkdtemp(path.join(tmpdir(), 'deplai-repair-'));
   try {
     const calls: string[] = [];
@@ -386,7 +484,7 @@ test('a production build task uses the agent runtime and still runs quality revi
   assert.equal(delivered.quality.code, true);
   assert.equal(delivered.quality.visual, true);
   assert.ok(delivered.diagnostics.agentTraces.length >= 4);
-  assert.equal(delivered.diagnostics.agentTraces.every(trace => trace.runtime === 'pi-agent' && trace.conversationId === 'conv-agent-1' && trace.executionId === delivered.diagnostics.executionId), true);
+  assert.equal(delivered.diagnostics.agentTraces.every(trace => trace.runtime === 'legacy' && trace.conversationId === 'conv-agent-1' && trace.executionId === delivered.diagnostics.executionId), true);
   assert.match(delivered.files.find(file => file.path === 'apps/web/page.tsx')?.contents ?? '', /task-frontend/);
   assert.match(delivered.files.find(file => file.path === '.deplai/execution-state.json')?.contents ?? '', /conv-agent-1/);
 });

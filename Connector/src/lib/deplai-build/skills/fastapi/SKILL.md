@@ -108,6 +108,7 @@ Pagination limits belong on the query parameters' Pydantic model, with a max, no
 - Returning an ORM model so private columns appear in JSON.
 - Depending on a session after commit in a background task that uses the closed request session.
 - A new router that is never included in the app.
+- `HTTPException(status_code=422, detail="...")` for a domain rule. FastAPI documents every 422 as `HTTPValidationError` with a `detail` array, so a string detail contradicts the app's own OpenAPI. Use 400 for an inconsistent request, such as a body ID that differs from the path ID, and 409 for a uniqueness conflict.
 - Pydantic v2 syntax in a v1 codebase, or the reverse.
 - Catching Exception and returning 200.
 - Opening a transaction and committing before the authorization check.
@@ -197,6 +198,7 @@ OAuth callbacks and password routes use the existing security helpers. Do not st
 
 Public routes are explicit. Do not inherit a user dependency by accident from a router-level dependency you copied from a private router. If the private router has a router-level auth dependency, put public routes on a router without it.
 
+Read the credential through `Security(APIKeyCookie(name=..., auto_error=False))` so OpenAPI publishes the scheme, and raise the 401 yourself.
 ## Errors and lifespan
 
 Raise `HTTPException` with the repo's status and detail shape, or the domain exception the handlers already map. Add a new exception handler only for a new exception type the app will reuse.
@@ -222,6 +224,14 @@ If the repo uses a queue for this kind of work, enqueue that job instead of `Bac
 ## Testing
 
 Use `TestClient` or the async client the suite uses. Override the session and the current user.
+
+PostgreSQL tests call the production adapter with `TEST_DATABASE_URL`. Production reads `DATABASE_URL` only.
+
+Pytest sets `TEST_DATABASE_URL` and does not set `DATABASE_URL`. Override `app.dependency_overrides[get_db]` with a generator function that yields a connection from `connect(os.environ["TEST_DATABASE_URL"])`. Commit on success and call `rollback()` in `except` or `finally`, then close. Do not return `iter([conn])`. FastAPI injects that list iterator and the route fails on `.cursor()`. Leave production `database_url()` reading `DATABASE_URL` only.
+
+When a route requires an identity header such as `X-User-Id`, insert that user on the test connection and send the stored id. Keep the 401 for an unknown identity.
+
+A fixture that executes SQL must roll that connection back in `except` or `finally` before the connection is reused. Prefer a function-scoped connection, or roll the test transaction back, so one failed statement cannot abort later tests. Inserts into uniquely constrained columns need a distinct value per test. Reuse seeded rows on purpose. Do not commit the same natural key from every test.
 
 - Override the user to test 403 without forging a token, and also test one request with no credential if the auth dependency is real in another test.
 - Force a statement to fail to prove rollback when the route writes multiple rows.

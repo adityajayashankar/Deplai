@@ -15,7 +15,22 @@ export type Decision<T> = { value: T; source: ProvenanceSource; locked: boolean 
 export type AppSpecProfile = 'application' | 'brochure' | 'legacy-crud';
 
 export type AppWorkflow = { id: string; verb: string; object: string; label: string };
-export type AppEntity = { name: string; plural: string; source: ProvenanceSource };
+
+/** Approved lifecycle when a request needs persisted state and does not list the values. */
+export const APPROVED_ENTITY_STATE_VALUES = ['todo', 'in_progress', 'done'] as const;
+export const APPROVED_ENTITY_STATE_DEFAULT = 'todo';
+
+export type EntityField = {
+  name: string;
+  type: 'text' | 'enum' | 'bigint';
+  required: boolean;
+  enumValues?: string[];
+  defaultValue?: string;
+  relation?: { entity: string; column: string };
+  source: ProvenanceSource;
+};
+
+export type AppEntity = { name: string; plural: string; source: ProvenanceSource; fields: EntityField[] };
 export type AppRole = { name: string; source: ProvenanceSource };
 export type AppPage = { name: string; route: string; purpose: string };
 export type AppCriterion = { id: string; statement: string };
@@ -117,7 +132,7 @@ export function compileAppSpec(input: { request: string; constraints?: string[];
   const responsive = /\bresponsive|mobile\b/i.test(lower);
   const goals = workflows.map(item => item.label);
   if (/\bproduction-quality|production quality\b/i.test(lower)) goals.push('The interface is responsive and production-quality.');
-  const acceptance = acceptanceFor({ workflows, roles, authRequired, persistence, responsive, pages });
+  const acceptance = acceptanceFor({ workflows, entities, roles, authRequired, persistence, responsive, pages });
   const blocked = blockReason(extracted, lower);
   const frontend = decisionOrDefault(extracted.frontend, profile === 'application' ? { value: 'nextjs', label: 'Next.js' } : null, 'approved-default');
   const backend = decisionOrDefault(
@@ -214,8 +229,11 @@ export function productFromAppSpec(spec: AppSpec): ProductArtifact {
     .slice(0, 8)
     .map(workflow => core(workflow.label));
   const roles = spec.roles.map(role => item(`role-${slug(role.name)}`, `${titleCase(role.name)} can perform the actions allowed for that role.`));
-  const entities = (spec.entities.length ? spec.entities : [{ name: 'Record', plural: 'records', source: 'safe-inference' as const }])
-    .map(entity => item(`entity-${slug(entity.name)}`, `${entity.name} is stored for this product.`));
+  const entities = (spec.entities.length ? spec.entities : [{ name: 'Record', plural: 'records', source: 'safe-inference' as const, fields: [] as EntityField[] }])
+    .map(entity => {
+      const persisted = (entity.fields ?? []).filter(field => field.enumValues?.length).map(field => `${field.name} (${field.source}: ${field.enumValues!.join('|')})`);
+      return item(`entity-${slug(entity.name)}`, persisted.length ? `${entity.name} is stored with ${persisted.join(', ')}.` : `${entity.name} is stored for this product.`);
+    });
   const pages = (spec.pages.length ? spec.pages : [{ name: 'Home', route: '/', purpose: spec.product.summary }])
     .map(page => item(`page-${slug(page.name)}`, page.name));
   const acceptance = spec.acceptanceCriteria.map(criterion => item(criterion.id, criterion.statement));
@@ -358,17 +376,125 @@ function workflowsFrom(text: string): AppWorkflow[] {
   return workflows.slice(0, 12);
 }
 
+const NOT_SUBJECTS = new Set([
+  ...STOP,
+  'change', 'update', 'filter', 'create', 'add', 'assign', 'view', 'delete', 'manage', 'edit', 'set',
+  'loading', 'empty', 'error', 'success', 'http', 'response', 'request', 'ui', 'page', 'status', 'state', 'states',
+  'dashboard', 'and', 'with', 'their', 'them', 'can', 'be', 'fulfillment', 'resolution', 'payment', 'publication', 'activation',
+]);
+
+export function workflowEntityName(workflow: AppWorkflow): string | null {
+  if (/\bdashboard\b/.test(workflow.object)) return null;
+  const noun = workflow.object
+    .replace(/\b(status|state|list|view|page|by|simple|dashboard|fulfillment|resolution|payment|publication|activation)\b/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(word => word && !STOP.has(word))
+    .pop();
+  if (!noun || NOT_SUBJECTS.has(noun)) return null;
+  const name = singular(noun);
+  if (NOT_SUBJECTS.has(name) || name.length < 3) return null;
+  return titleCase(name);
+}
+
+export function entityForWorkflow(workflow: AppWorkflow, entities: AppEntity[]): AppEntity | null {
+  const name = workflowEntityName(workflow);
+  if (!name) return null;
+  return entities.find(entity => entity.name === name) ?? null;
+}
+
 function entitiesFrom(workflows: AppWorkflow[], text: string): AppEntity[] {
   const names = new Set<string>();
   for (const workflow of workflows) {
-    if (/\bdashboard\b/.test(workflow.object)) continue;
-    const noun = workflow.object.replace(/\b(status|list|view|page)\b/g, '').trim().split(/\s+/).filter(Boolean).pop();
-    if (!noun || STOP.has(noun)) continue;
-    names.add(singular(noun));
+    const name = workflowEntityName(workflow);
+    if (name) names.add(name.toLowerCase());
   }
   if (/\bassign\b/.test(text)) names.add('assignment');
   if (/\b(authenticat|roles?|users?)\b/.test(text)) names.add('user');
-  return [...names].slice(0, 8).map(name => ({ name: titleCase(name), plural: plural(name), source: 'safe-inference' as const }));
+  for (const domain of explicitStateDomains(text)) {
+    const name = subjectNoun(domain.subject);
+    if (name) names.add(name);
+  }
+  for (const name of lifecycleSubjects(text)) names.add(name);
+  const entities = [...names].slice(0, 8).map(name => ({ name: titleCase(name), plural: plural(name), source: 'safe-inference' as const, fields: [] as EntityField[] }));
+  attachEntityFields(entities, text);
+  return entities;
+}
+
+function explicitStateDomains(text: string): Array<{ subject: string; values: string[] }> {
+  const found: Array<{ subject: string; values: string[] }> = [];
+  const patterns = [
+    /\b([a-z][a-z0-9]*)\s+can\s+be\s+([^.;]+)/g,
+    /\b([a-z][a-z0-9]*(?:\s+[a-z][a-z0-9]*){0,2})\s+(?:status|state)s?\s*(?::|are\b|include\b)\s*([^.;]+)/g,
+  ];
+  for (const pattern of patterns) {
+    for (const match of text.matchAll(pattern)) {
+      const values = stateValues(match[2]);
+      const noun = subjectNoun(match[1]);
+      if (!noun || values.length < 2) continue;
+      if (noun === 'user' && /\broles?\b/.test(text)) continue;
+      found.push({ subject: match[1], values });
+    }
+  }
+  return found;
+}
+
+function stateValues(clause: string): string[] {
+  const values: string[] = [];
+  const normalized = clause.replace(/\s*,\s*(?:and|or)\s+/g, ', ').replace(/\s+(?:and|or)\s+/g, ', ');
+  for (const part of normalized.split(',')) {
+    const token = part.trim().toLowerCase();
+    if (!/^[a-z][a-z0-9_]{1,31}$/.test(token) || NOT_SUBJECTS.has(token)) continue;
+    if (!values.includes(token)) values.push(token);
+  }
+  return values.slice(0, 8);
+}
+
+function lifecycleSubjects(text: string): string[] {
+  const names: string[] = [];
+  const pattern = /\b([a-z][a-z0-9]*)\s+(?:(?:fulfillment|resolution|payment|publication|activation)\s+)?(?:by\s+)?(?:status|state)s?\b/g;
+  for (const match of text.matchAll(pattern)) {
+    const name = singular(match[1]);
+    if (NOT_SUBJECTS.has(match[1]) || NOT_SUBJECTS.has(name) || name.length < 3) continue;
+    if (!names.includes(name)) names.push(name);
+  }
+  return names;
+}
+
+function subjectNoun(subject: string): string | null {
+  const raw = subject.toLowerCase().split(/\s+/).filter(Boolean).at(-1);
+  if (!raw) return null;
+  const name = singular(raw);
+  if (NOT_SUBJECTS.has(name) || name.length < 3) return null;
+  return name;
+}
+
+function attachEntityFields(entities: AppEntity[], text: string): void {
+  const explicit = explicitStateDomains(text);
+  const lifecycle = new Set(lifecycleSubjects(text));
+  for (const entity of entities) {
+    const domain = explicit.find(item => subjectNoun(item.subject) === entity.name.toLowerCase());
+    if (domain) {
+      entity.fields.push({
+        name: 'status',
+        type: 'enum',
+        required: true,
+        enumValues: domain.values,
+        defaultValue: domain.values[0],
+        source: 'user-explicit',
+      });
+      continue;
+    }
+    if (!lifecycle.has(entity.name.toLowerCase())) continue;
+    entity.fields.push({
+      name: 'status',
+      type: 'enum',
+      required: true,
+      enumValues: [...APPROVED_ENTITY_STATE_VALUES],
+      defaultValue: APPROVED_ENTITY_STATE_DEFAULT,
+      source: 'approved-default',
+    });
+  }
 }
 
 function pagesFrom(workflows: AppWorkflow[], entities: AppEntity[]): AppPage[] {
@@ -407,12 +533,28 @@ function relationshipsFor(entities: AppEntity[]): string[] {
   return lines;
 }
 
-function acceptanceFor(input: { workflows: AppWorkflow[]; roles: AppRole[]; authRequired: boolean; persistence: boolean; responsive: boolean; pages: AppPage[] }): AppCriterion[] {
+function acceptanceStatement(workflow: AppWorkflow, entities: AppEntity[]): string {
+  const entity = entityForWorkflow(workflow, entities);
+  const state = entity?.fields.find(field => field.type === 'enum' && field.enumValues?.length);
+  const tied = Boolean(state && entity && (/\b(status|state)s?\b/.test(workflow.object) || workflow.verb === 'filter'));
+  if (tied && state && entity) {
+    return `A user can ${workflow.label}. Persisted ${entity.name}.${state.name} must be one of ${state.enumValues!.join(', ')}.`;
+  }
+  return `A user can ${workflow.label}, and the result is visible in the product.`;
+}
+
+function persistenceStatement(entities: AppEntity[]): string {
+  const names = entities.flatMap(entity => entity.fields.filter(field => field.enumValues?.length).map(field => `${entity.name}.${field.name}`));
+  if (!names.length) return 'Stored records survive a reload.';
+  return `Stored records survive a reload, including ${names.join(', ')}.`;
+}
+
+function acceptanceFor(input: { workflows: AppWorkflow[]; entities: AppEntity[]; roles: AppRole[]; authRequired: boolean; persistence: boolean; responsive: boolean; pages: AppPage[] }): AppCriterion[] {
   const criteria = input.workflows.map(workflow => ({
     id: `AC-${slug(workflow.id).toUpperCase().replace(/-/g, '_').slice(0, 40)}`,
-    statement: `A user can ${workflow.label}, and the result is visible in the product.`,
+    statement: acceptanceStatement(workflow, input.entities),
   }));
-  if (input.persistence) criteria.push({ id: 'AC_PERSIST', statement: 'Projects, tasks, assignments, and status changes survive a reload.' });
+  if (input.persistence) criteria.push({ id: 'AC_PERSIST', statement: persistenceStatement(input.entities) });
   if (input.authRequired) criteria.push({ id: 'AC_AUTH_ROLE', statement: `Role authorization is enforced${input.roles.length ? ` for ${input.roles.map(role => role.name).join(' and ')}` : ''}.` });
   if (input.pages.some(page => page.name === 'Dashboard')) criteria.push({ id: 'AC_DASHBOARD', statement: 'The dashboard reflects persisted project and task state.' });
   if (input.responsive) criteria.push({ id: 'AC_RESPONSIVE', statement: 'The layout works on desktop and mobile.' });

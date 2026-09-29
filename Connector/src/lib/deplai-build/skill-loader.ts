@@ -26,6 +26,15 @@ import { fileURLToPath } from 'node:url';
 export const SKILL_IDS = ['nextjs', 'react', 'fastapi', 'postgres', 'mongodb', 'redis', 'bullmq', 'celery', 'kafka', 'docker', 'playwright', 'accessibility', 'api-design', 'auth-rbac'] as const;
 export type SkillId = typeof SKILL_IDS[number];
 
+/** Fixed-stack (nextjs-v1) framework and domain skills. Assigned by the V1 task plan, never by architecture resolution. */
+export const V1_SKILL_IDS = [
+  'nextjs-fullstack', 'prisma-postgres', 'authjs', 'tailwind-responsive-ui', 'playwright-browser-validation',
+  'ecommerce', 'crm', 'booking', 'project-management', 'inventory',
+] as const;
+export type V1SkillId = typeof V1_SKILL_IDS[number];
+
+const TRUSTED_SKILL_IDS: readonly string[] = [...SKILL_IDS, ...V1_SKILL_IDS];
+
 export const SKILL_PRIORITIES = ['critical', 'high', 'normal', 'optional', 'reference'] as const;
 export type SkillPriority = typeof SKILL_PRIORITIES[number];
 
@@ -139,7 +148,7 @@ export function assertKnownSkills(ids: string[]): SkillId[] {
   if (!Array.isArray(ids)) throw new SkillRegistryError('Required skills are missing');
   const unique: SkillId[] = [];
   for (const id of ids) {
-    if (typeof id !== 'string' || !/^[a-z0-9-]{1,40}$/.test(id) || !SKILL_IDS.includes(id as SkillId)) {
+    if (typeof id !== 'string' || !/^[a-z0-9-]{1,40}$/.test(id) || !TRUSTED_SKILL_IDS.includes(id)) {
       throw new SkillRegistryError(`Required skill "${String(id)}" is not in the trusted skill registry`);
     }
     if (!unique.includes(id as SkillId)) unique.push(id as SkillId);
@@ -196,7 +205,7 @@ export function parseSkillMarkdown(id: string, markdown: string, meta: SkillMeta
 }
 
 export async function loadSkill(id: string): Promise<SkillDocument> {
-  if (!/^[a-z0-9-]{1,40}$/.test(id) || !SKILL_IDS.includes(id as SkillId)) throw new Error('Unknown skill');
+  if (!/^[a-z0-9-]{1,40}$/.test(id) || !TRUSTED_SKILL_IDS.includes(id)) throw new Error('Unknown skill');
   const cached = skillCache.get(id);
   if (cached) return cached;
   const root = await skillRoot();
@@ -229,8 +238,7 @@ export async function skillPromptReport(ids: string[], maxCharsOrQuery: number |
   if (!unique.length) return { text: '', bytes: {}, injections: [] };
   const loaded = await Promise.all(unique.map(loadSkill));
   const text = skillQueryText(selection);
-  const active = new Map<string, SkillSection[]>();
-  for (const skill of loaded) active.set(skill.id, selectSections(skill, text));
+  const active = allocateSkillSections(loaded, text, maxChars);
   const render = () => loaded.map(skill => renderSkill(skill, active.get(skill.id) ?? [])).filter(Boolean).join('\n\n');
   let rendered = render();
   if (rendered.length < maxChars * 0.55) {
@@ -250,22 +258,6 @@ export async function skillPromptReport(ids: string[], maxCharsOrQuery: number |
         rendered = candidate;
       }
     }
-  }
-  while (rendered.length > maxChars) {
-    const candidates = loaded.flatMap(skill => (active.get(skill.id) ?? []).filter(section => section.priority !== 'critical').map(section => ({ skill, section })));
-    if (!candidates.length) break;
-    candidates.sort((left, right) => {
-      const rank = sectionDropRank(left.section, text) - sectionDropRank(right.section, text);
-      if (rank !== 0) return rank;
-      const size = right.section.body.length - left.section.body.length;
-      if (size !== 0) return size;
-      const order = loaded.indexOf(right.skill) - loaded.indexOf(left.skill);
-      if (order !== 0) return order;
-      return left.section.slug.localeCompare(right.section.slug);
-    });
-    const drop = candidates[0];
-    active.set(drop.skill.id, (active.get(drop.skill.id) ?? []).filter(section => section.slug !== drop.section.slug));
-    rendered = render();
   }
   if (rendered.length > maxChars) throw new SkillRegistryError('Skill context exceeds the budget', 'SKILL_LIMIT');
   if (unique.length && !rendered.trim()) {
@@ -294,26 +286,101 @@ export async function skillPrompt(ids: string[], query: SkillSelectionQuery = {}
   return (await skillPromptReport(ids, maxChars, query)).text;
 }
 
-function selectSections(skill: SkillDocument, text: string): SkillSection[] {
-  try {
-    const selected = skill.sections.filter(section => includeSection(section, text));
-    if (!selected.some(section => section.slug === 'verification') || !selected.some(section => section.slug === 'implementation-playbook')) {
-      return criticalSections(skill);
+type SkillTier = 'required' | 'matched-high' | 'matched-normal' | 'other-critical' | 'unmatched-high' | 'optional';
+
+function allocateSkillSections(loaded: SkillDocument[], text: string, maxChars: number): Map<string, SkillSection[]> {
+  const active = new Map<string, SkillSection[]>();
+  for (const skill of loaded) active.set(skill.id, []);
+  const render = () => loaded.map(skill => renderSkill(skill, active.get(skill.id) ?? [])).filter(Boolean).join('\n\n');
+  const add = (skill: SkillDocument, section: SkillSection, required: boolean) => {
+    const current = active.get(skill.id) ?? [];
+    if (current.some(item => item.slug === section.slug)) return true;
+    const next = skill.sections.filter(item => item.slug === section.slug || current.some(kept => kept.slug === item.slug));
+    active.set(skill.id, next);
+    if (render().length > maxChars) {
+      active.set(skill.id, current);
+      if (required) throw new SkillRegistryError('Skill context exceeds the budget', 'SKILL_LIMIT');
+      return false;
     }
-    return selected.length ? selected : criticalSections(skill);
-  } catch {
-    return criticalSections(skill);
+    return true;
+  };
+  for (const skill of loaded) {
+    for (const section of skill.sections) {
+      if (sectionTier(section, text) === 'required') add(skill, section, true);
+    }
+  }
+  for (const tier of ['matched-high', 'matched-normal', 'other-critical', 'unmatched-high', 'optional'] as const) {
+    const groups = new Map(loaded.map(skill => [skill.id, skill.sections.filter(section => sectionTier(section, text) === tier)]));
+    addBalanced(loaded, groups, skill => (active.get(skill.id) ?? []).reduce((sum, section) => sum + section.body.length, 0), (skill, section) => add(skill, section, false));
+  }
+  fitImplementationSections(loaded, text, active, add);
+  return active;
+}
+
+const IMPLEMENTATION_SLUGS = [
+  'routers-and-dependencies', 'models-and-validation', 'database-sessions', 'auth-dependencies', 'errors-and-lifespan', 'testing',
+  'resources-and-methods', 'validation-and-errors', 'auth-and-tenancy',
+  'schema-design', 'transactions', 'constraints',
+  'dialogs-and-menus', 'keyboard-and-focus', 'forms-and-errors', 'forms',
+];
+
+function fitImplementationSections(loaded: SkillDocument[], text: string, active: Map<string, SkillSection[]>, add: (skill: SkillDocument, section: SkillSection, required: boolean) => boolean) {
+  const missing = loaded.flatMap(skill => skill.sections.filter(section => IMPLEMENTATION_SLUGS.includes(section.slug) && sectionTier(section, text) === 'matched-normal' && !(active.get(skill.id) ?? []).some(item => item.slug === section.slug)).map(section => ({ skill, section })));
+  for (const item of missing) {
+    if (add(item.skill, item.section, false)) continue;
+    let placed = false;
+    for (let attempt = 0; attempt < 8 && !placed; attempt += 1) {
+      const victim = largestRemovable(loaded, active);
+      if (!victim) break;
+      active.set(victim.skill.id, (active.get(victim.skill.id) ?? []).filter(section => section.slug !== victim.section.slug));
+      placed = add(item.skill, item.section, false);
+    }
   }
 }
 
-function includeSection(section: SkillSection, text: string): boolean {
-  if (section.priority === 'critical') return true;
-  if (section.triggers.length > 0 && triggerHits(section, text)) return true;
-  return section.triggers.length === 0 && section.priority === 'high';
+function largestRemovable(loaded: SkillDocument[], active: Map<string, SkillSection[]>): { skill: SkillDocument; section: SkillSection } | null {
+  const always = new Set(['mission', 'implementation-playbook', 'verification', 'completion-criteria', ...IMPLEMENTATION_SLUGS]);
+  const primaryKept = new Set(['repository-discovery', 'existing-project-preservation-rules', 'security-correctness-rules']);
+  const primary = loaded[0]?.id;
+  const candidates = loaded.flatMap(skill => (active.get(skill.id) ?? []).filter(section => {
+    if (always.has(section.slug)) return false;
+    if (primaryKept.has(section.slug) && skill.id === primary) return false;
+    return true;
+  }).map(section => ({ skill, section })));
+  candidates.sort((left, right) => right.section.body.length - left.section.body.length || loaded.indexOf(right.skill) - loaded.indexOf(left.skill));
+  return candidates[0] ?? null;
 }
 
-function criticalSections(skill: SkillDocument): SkillSection[] {
-  return skill.sections.filter(section => section.priority === 'critical');
+function addBalanced(loaded: SkillDocument[], groups: Map<string, SkillSection[]>, sizeOf: (skill: SkillDocument) => number, add: (skill: SkillDocument, section: SkillSection) => boolean) {
+  const queues = new Map(loaded.map(skill => [skill.id, [...(groups.get(skill.id) ?? [])]]));
+  let guard = 0;
+  while (guard++ < 500) {
+    const pending = loaded.filter(skill => (queues.get(skill.id)?.length ?? 0) > 0);
+    if (!pending.length) return;
+    pending.sort((left, right) => sizeOf(left) - sizeOf(right) || loaded.indexOf(left) - loaded.indexOf(right));
+    let attempted = false;
+    for (const skill of pending) {
+      const queue = queues.get(skill.id);
+      const section = queue?.shift();
+      if (!section) continue;
+      attempted = true;
+      if (add(skill, section)) break;
+    }
+    if (!attempted) return;
+  }
+}
+
+function sectionTier(section: SkillSection, text: string): SkillTier | null {
+  if ((REQUIRED_SKILL_SECTIONS as readonly string[]).includes(section.slug) || NEVER_DROP.has(section.slug)) return 'required';
+  const hit = section.triggers.length > 0 && triggerHits(section, text);
+  const critical = NEVER_DROP.has(section.slug) || section.priority === 'critical';
+  if (section.priority === 'reference') return null;
+  if (hit && (section.priority === 'high' || DROP_LATER.has(section.slug))) return 'matched-high';
+  if (hit && section.priority === 'optional') return 'optional';
+  if (hit) return 'matched-normal';
+  if (critical) return 'other-critical';
+  if (section.triggers.length === 0 && section.priority === 'high') return 'unmatched-high';
+  return null;
 }
 
 function renderSkill(skill: SkillDocument, sections: SkillSection[]): string {

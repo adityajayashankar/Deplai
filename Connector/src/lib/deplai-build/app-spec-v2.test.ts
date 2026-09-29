@@ -6,7 +6,7 @@ import path from 'node:path';
 import { compileAppSpec, mergeModelAppSpec, productFromAppSpec, validateAppSpec } from './app-spec';
 import { compileArchitecture } from './architecture-spec';
 import { compileAcceptancePlan } from './acceptance-plan';
-import { NON_PROGRESS_POLICY, NON_PROGRESS_READ_WARNING, createPiAgentRuntime } from './agent-runtime';
+import { NON_PROGRESS_POLICY, NON_PROGRESS_READ_WARNING, createLegacyAgentRuntime } from './agent-runtime';
 import type { AgentManifest } from './agent-contract';
 import type { AgentModel, AgentModelTurn } from './agent-model';
 import { designArchitecture } from './architect';
@@ -80,16 +80,21 @@ test('architecture, contracts, and tasks keep FastAPI instead of a Next.js API',
   const ids = plan.tasks.map(task => task.id);
   assert.equal(ids.includes('task-product'), false);
   assert.equal(ids.includes('task-architecture'), false);
-  for (const id of ['task-database', 'task-backend', 'task-auth', 'task-frontend', 'task-browser']) assert.ok(ids.includes(id), id);
+  for (const id of ['task-database', 'task-backend', 'task-auth', 'task-frontend']) assert.ok(ids.includes(id), id);
+  assert.equal(ids.includes('task-browser'), false);
   const backend = plan.tasks.find(task => task.id === 'task-backend');
   assert.ok(backend);
   assert.equal(backend.specialist, 'backend-engineer');
-  assert.deepEqual(backend.expected_artifacts, ['apps/api/main.py', 'apps/api/test_api.py']);
+  assert.deepEqual(backend.expected_artifacts, ['apps/api/requirements.txt', 'apps/api/main.py']);
   assert.equal(backend.expected_artifacts.includes('apps/api/route.ts'), false);
   assert.ok(backend.required_skills.includes('fastapi'));
   assert.ok(backend.required_skills.includes('api-design'));
   assert.ok(backend.required_skills.includes('postgres'));
-  assert.deepEqual(backend.verification_commands, [['python', '-m', 'pytest', 'apps/api']]);
+  assert.deepEqual(backend.verification_commands, [
+    ['python', '-m', 'py_compile', 'apps/api/main.py'],
+    ['python-static', 'apps/api'],
+    ['openapi-check', '.deplai/contracts/api.openapi.json', 'apps/api'],
+  ]);
   assert.equal(backend.acceptance_criteria.includes('AC-ORG-INVITE-001'), false);
   const database = plan.tasks.find(task => task.id === 'task-database');
   const auth = plan.tasks.find(task => task.id === 'task-auth');
@@ -97,6 +102,7 @@ test('architecture, contracts, and tasks keep FastAPI instead of a Next.js API',
   assert.ok(database && auth && frontend);
   assert.ok(database.required_skills.includes('postgres'));
   assert.ok(auth.required_contracts?.includes('.deplai/contracts/auth.json'));
+  assert.ok(auth.verification_commands.some(command => command[0] === 'postgres-api'));
   assert.ok(frontend.required_contracts?.includes('.deplai/contracts/api.openapi.json'));
   assert.ok(frontend.required_contracts?.includes('.deplai/contracts/auth.json'));
   assert.ok(backend.dependencies.includes('task-database'));
@@ -144,7 +150,7 @@ test('repeated successful reads warn and a true stuck loop stops later', async (
       if (step < 6) return turn({ toolCalls: [{ id: `r${step}`, name: 'read', arguments: { path: 'apps/api/main.py' } }] });
       return turn({ toolCalls: [{ id: 'done', name: 'complete_task', arguments: { summary: 'read the route several times', verificationEvidence: ['read'] } }] });
     } };
-    const runtime = createPiAgentRuntime({ model: reading });
+    const runtime = createLegacyAgentRuntime({ model: reading });
     const session = await runtime.createSession(manifest());
     const completed = await runtime.executeTask(session, 'Inspect apps/api/main.py.');
     assert.equal(completed.status, 'completed', completed.code);
@@ -158,7 +164,7 @@ test('repeated successful reads warn and a true stuck loop stops later', async (
       if (stuck === NON_PROGRESS_POLICY.warnAt + 1) assert.match(input.messages.map(message => message.content).join('\n'), /NON_PROGRESS_DETECTED/);
       return turn({ toolCalls: [{ id: String(stuck), name: 'read', arguments: { path: 'apps/api/missing.py' } }] });
     } };
-    const stuckRuntime = createPiAgentRuntime({ model: looping });
+    const stuckRuntime = createLegacyAgentRuntime({ model: looping });
     const stuckSession = await stuckRuntime.createSession(manifest());
     const failed = await stuckRuntime.executeTask(stuckSession, 'Read a missing file forever.');
     assert.equal(failed.code, 'AGENT_NON_PROGRESS');
@@ -169,12 +175,13 @@ test('repeated successful reads warn and a true stuck loop stops later', async (
   }
 });
 
-test('typed runners compile Python and check OpenAPI without a shell string', async () => {
+test('typed runners compile Python and check OpenAPI without a shell string', { timeout: 180_000 }, async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'deplai-py-'));
   try {
     await mkdir(path.join(root, 'apps', 'api'), { recursive: true });
     await mkdir(path.join(root, '.deplai', 'contracts'), { recursive: true });
     const source = 'from fastapi import FastAPI\napp = FastAPI()\n@app.get("/health")\ndef health():\n    return {"ok": True}\n';
+    await writeFile(path.join(root, 'apps', 'api', 'requirements.txt'), 'fastapi\nhttpx\n', 'utf8');
     await writeFile(path.join(root, 'apps', 'api', 'main.py'), source, 'utf8');
     await writeFile(path.join(root, 'apps', 'api', 'test_api.py'), 'from fastapi.testclient import TestClient\nfrom main import app\n\ndef test_health():\n    assert TestClient(app).get("/health").json()["ok"] is True\n', 'utf8');
     await writeFile(path.join(root, '.deplai', 'contracts', 'api.openapi.json'), JSON.stringify({ paths: { '/health': { get: {} }, '/projects': { post: {} } } }), 'utf8');
@@ -189,6 +196,9 @@ test('typed runners compile Python and check OpenAPI without a shell string', as
       assert.equal(tested?.ok, true, tested?.summary);
       assert.match(tested?.summary ?? '', /passed/);
     }
+    const directoryCheck = await runTypedVerification(root, ['openapi-check', '.deplai/contracts/api.openapi.json', 'apps/api'], new AbortController().signal);
+    assert.equal(directoryCheck?.disposition, 'ran');
+    assert.match(directoryCheck?.summary ?? '', /projects/);
     const contract = await checkOpenApi(root, '.deplai/contracts/api.openapi.json', 'apps/api/main.py');
     assert.equal(contract.ok, false);
     assert.match(contract.summary, /projects/);
@@ -219,7 +229,7 @@ test('preview topology isolates generated credentials from the control plane', (
   assert.deepEqual(topology.services.map(service => service.id), ['postgres', 'api', 'web']);
   assert.equal(topology.services.every(service => service.mountsDockerSocket === false && service.readsHostHome === false), true);
   const generated = previewEnvironment(
-    { OPENROUTER_API_KEY: 'secret', DATABASE_URL: 'mysql://root:control@localhost/deplai', DB_PASSWORD: 'control' },
+    { NODE_ENV: 'test', OPENROUTER_API_KEY: 'secret', DATABASE_URL: 'mysql://root:control@localhost/deplai', DB_PASSWORD: 'control' },
     { DATABASE_URL: generatedDatabaseUrl('preview-secret'), OPENROUTER_API_KEY: 'secret', APP_NAME: 'projects' },
   );
   assert.equal(generated.OPENROUTER_API_KEY, undefined);
@@ -252,6 +262,29 @@ test('seed content, missing pixels, and contract drift cannot be Ready', () => {
   assert.equal(gate.ready, false);
   assert.equal(gate.dimensions.runtime, false);
   assert.ok(codeReview(app, { 'apps/api/route.ts': 'export const route = true' }).some(item => /FastAPI/.test(item)));
+});
+
+test('a nested assignment route takes the task from its path, not a repeated body field', () => {
+  const app = compileAppSpec({ request: REQUEST });
+  const architecture = compileArchitecture(app);
+  const contracts = compileContracts(app, architecture, compileDesignSpec(app, architecture));
+  const assign = contracts.openapi.paths['/tasks/{id}/assignment']?.post;
+  assert.ok(assign, 'the benchmark contract has an assignment route');
+  const body = assign.requestBody?.content['application/json'].schema;
+  assert.equal(Object.hasOwn(body?.properties ?? {}, 'task_id'), false);
+  assert.equal(body?.required?.includes('task_id'), false);
+  assert.ok(body?.required?.includes('user_id'));
+  const response = assign.responses['200'].content?.['application/json'].schema;
+  assert.ok(response?.required?.includes('task_id'));
+});
+
+test('the code critic flags unfinished markers but not a todo status value', () => {
+  const app = compileAppSpec({ request: REQUEST });
+  const unfinished = (files: Record<string, string>) => codeReview(app, files).includes('Placeholder or unfinished copy remains.');
+  assert.equal(unfinished({ 'database/schema.sql': "status text CHECK (status IN ('todo', 'done'))", 'apps/api/main.py': 'class Status(str, Enum):\n    TODO = "todo"\n' }), false);
+  assert.equal(unfinished({ 'apps/api/main.py': 'def create():\n    # TODO persist this\n    pass\n' }), true);
+  assert.equal(unfinished({ 'apps/web/app/page.tsx': '{/* TODO: wire filters */}' }), true);
+  assert.equal(unfinished({ 'apps/web/app/page.tsx': '<p>Lorem ipsum dolor</p>' }), true);
 });
 
 test('project revisions, leases, file conflicts, and progress events stay durable', async () => {

@@ -9,6 +9,16 @@ export function headingId(title: string): string {
     .replace(/^-|-$/g, '');
 }
 
+export function createHeadingIdResolver(): (title: string) => string {
+  const occurrences = new Map<string, number>();
+  return (title) => {
+    const id = headingId(title);
+    const occurrence = occurrences.get(id) ?? 0;
+    occurrences.set(id, occurrence + 1);
+    return occurrence === 0 ? id : `${id}-${occurrence + 1}`;
+  };
+}
+
 export function resolveGuideHref(href: string): string {
   const trimmed = href.trim();
   if (!trimmed) return trimmed;
@@ -24,6 +34,7 @@ export function resolveGuideHref(href: string): string {
 
 export function extractGuideHeadings(markdown: string): Array<{ id: string; title: string; depth: 2 | 3 }> {
   const headings: Array<{ id: string; title: string; depth: 2 | 3 }> = [];
+  const resolveHeadingId = createHeadingIdResolver();
   let inFence = false;
   for (const line of markdown.split('\n')) {
     if (line.trim().startsWith('```')) {
@@ -34,7 +45,7 @@ export function extractGuideHeadings(markdown: string): Array<{ id: string; titl
     const match = /^(#{2,3})\s+(.+)$/.exec(line);
     if (!match) continue;
     const depth = match[1].length === 2 ? 2 : 3;
-    headings.push({ id: headingId(match[2]), title: match[2].trim(), depth });
+    headings.push({ id: resolveHeadingId(match[2]), title: match[2].trim(), depth });
   }
   return headings;
 }

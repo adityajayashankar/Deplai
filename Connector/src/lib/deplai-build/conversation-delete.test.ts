@@ -2,7 +2,7 @@ import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
 import fs from 'node:fs';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
@@ -11,7 +11,7 @@ import { createMemoryConversationDatabase, type ConversationDatabase } from './c
 import { createMysqlConversationDatabase } from './conversation-mysql';
 import { createConversationService, type ConversationDeletion } from './conversation-service';
 import { ConversationAccessError, type ExecutionDiagnostics } from './conversation-types';
-import { beginConversationWork, resetConversationActivity, sealConversation } from './conversation-activity';
+import { beginConversationWork, discardTrackedWorktrees, resetConversationActivity, sealConversation, sweepOrphanWorktrees, trackedWorktrees } from './conversation-activity';
 import { retainConversationRun } from './conversation-runs';
 import { conversationEvent } from './conversation-log';
 import { nextConversationPath, shouldIgnoreDeletedConversation } from './conversation-view';
@@ -59,7 +59,7 @@ function failedDiagnostics(): ExecutionDiagnostics {
       taskId: 'task-database',
       specialist: 'database-architect',
       model: 'test',
-      runtime: 'pi-agent',
+      runtime: 'legacy',
       modelCalls: 2,
       iterationsUsed: 3,
       maxIterations: 8,
@@ -112,7 +112,7 @@ function createSqlStore() {
   const executions: Record<string, unknown>[] = [];
   const tombstones: Record<string, unknown>[] = [];
 
-  function query(sql: string, params: unknown[] = []) {
+  const query = ((sql: string, params: unknown[] = []) => {
     const text = sql.replace(/\s+/g, ' ').trim();
     if (text.startsWith('SELECT') && text.includes('AS conversations')) {
       const id = params[0];
@@ -216,12 +216,12 @@ function createSqlStore() {
       return Promise.resolve(conversations.filter((row) => row.id === params[0]).slice(0, 1));
     }
     throw new Error(`Unhandled SQL: ${text.slice(0, 220)}`);
-  }
+  }) as unknown as <T>(sql: string, params?: unknown[]) => Promise<T>;
 
   return {
     query,
-    transaction<T>(work: (exec: (sql: string, params?: unknown[]) => Promise<unknown>) => Promise<T>) {
-      return work((sql, params) => query(sql, params));
+    transaction<T>(work: (exec: typeof query) => Promise<T>) {
+      return work(query);
     },
   };
 }
@@ -530,8 +530,8 @@ describe('conversation deletion', { concurrency: false }, () => {
   test('mysql tombstone blocks recreating a deleted conversation in a new adapter', async () => {
     const store = createSqlStore();
     const io = {
-      query: (sql: string, params?: unknown[]) => store.query(sql, params),
-      transaction: <T>(work: (exec: (sql: string, params?: unknown[]) => Promise<unknown>) => Promise<T>) => store.transaction(work),
+      query: store.query,
+      transaction: <T>(work: (exec: typeof store.query) => Promise<T>) => store.transaction(work),
     };
     const service = createConversationService(createMysqlConversationDatabase(io), { log: () => {} });
     const conversation = await service.create('user-a');
@@ -569,6 +569,48 @@ describe('conversation deletion', { concurrency: false }, () => {
     } finally {
       await rm(root, { recursive: true, force: true });
       await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  test('a Ready build worktree kept after the build finishes is still removed on delete', async () => {
+    const { service } = harness('memory');
+    const conversation = await service.create('user-a');
+    const root = await mkdtemp(path.join(tmpdir(), 'deplai-build-'));
+    try {
+      const work = beginConversationWork(conversation.id);
+      work.trackWorktree(root);
+      work.release();
+      assert.deepEqual(trackedWorktrees(conversation.id), [path.resolve(root)]);
+      await service.remove('user-a', conversation.id);
+      assert.equal(fs.existsSync(root), false);
+      assert.deepEqual(trackedWorktrees(conversation.id), []);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test('the orphan sweep removes only old untracked build worktrees', async () => {
+    const conversationId = '00000000-0000-4000-8000-0000000000bb';
+    const base = await mkdtemp(path.join(tmpdir(), 'sweep-base-'));
+    const orphan = await mkdtemp(path.join(base, 'deplai-build-'));
+    const fresh = await mkdtemp(path.join(base, 'deplai-build-'));
+    const tracked = await mkdtemp(path.join(base, 'deplai-build-'));
+    const unrelated = await mkdtemp(path.join(base, 'keep-project-'));
+    const old = new Date(Date.now() - 7 * 60 * 60 * 1000);
+    try {
+      for (const dir of [orphan, tracked, unrelated]) await utimes(dir, old, old);
+      const work = beginConversationWork(conversationId);
+      work.trackWorktree(tracked);
+      work.release();
+      const removed = await sweepOrphanWorktrees({ base });
+      assert.deepEqual(removed, [path.resolve(orphan)]);
+      assert.equal(fs.existsSync(orphan), false);
+      assert.equal(fs.existsSync(fresh), true);
+      assert.equal(fs.existsSync(tracked), true);
+      assert.equal(fs.existsSync(unrelated), true);
+    } finally {
+      await discardTrackedWorktrees(conversationId);
+      await rm(base, { recursive: true, force: true });
     }
   });
 

@@ -98,10 +98,12 @@ export function resolveRepairSkills(architecture: ArchitectureArtifact, evidence
   const frontend = technologySkill(selectedTechnology(architecture, 'frontend'));
   const backend = technologySkill(selectedTechnology(architecture, 'backend'));
   const database = technologySkill(selectedTechnology(architecture, 'database'));
-  const browser = /playwright|browser test|locator/.test(text);
-  const api = /\b(api|endpoint|route handler|status code|fastapi|payload|handler)\b/.test(text);
+  const backendStartup = /\bpreview_(?:backend_\w+|migration_failed)\b/.test(text);
+  const frontendStartup = /\bpreview_frontend_\w+\b/.test(text);
+  const browser = !backendStartup && /playwright|browser test|locator/.test(text);
+  const api = !frontendStartup && (backendStartup || /\b(api|endpoint|route handler|status code|fastapi|payload|handler)\b/.test(text));
   const data = /\b(schema|migration|sql|postgres|mongodb|query)\b/.test(text);
-  const ui = /modal|inaccess|button|aria|keyboard|contrast|css|layout|screen|mobile|heading|visual|page|markup|design|preview|responsive/.test(text);
+  const ui = !backendStartup && (frontendStartup || /modal|inaccess|button|aria|keyboard|contrast|css|layout|screen|mobile|heading|visual|page|markup|design|responsive/.test(text));
   if (browser) addSkill(skills, 'playwright');
   if (ui || (!browser && !api && !data && frontend)) {
     if (frontend === 'nextjs') {

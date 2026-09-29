@@ -24,6 +24,8 @@ import type {
   SpecRecord,
 } from './conversation-types';
 import { ConversationAccessError, ConversationRequestError } from './conversation-types';
+import type { RevisionStore } from './revision-store';
+import { executionBaselineFile, executionRevisionArchive, executionRevisionFile, executionRevisionView, revisionSummaries, type ExecutionRevisionView, type RevisionArchive, type RevisionFileContent } from './revision-view';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SAFE_PATH = /^(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+$/;
@@ -34,10 +36,13 @@ type Log = (event: string, fields?: Record<string, string | number | null>) => v
 type ServiceOptions = {
   now?: () => string;
   id?: () => string;
+  /** Legacy `.build-codebases` copy, read only when an execution has no durable revision. */
   readFiles?: (userId: string, codebaseId: string) => CodeFile[];
+  hasFiles?: (userId: string, codebaseId: string) => boolean;
   writeFiles?: (userId: string, codebaseId: string, files: CodeFile[]) => void;
   onFiles?: (userId: string, execution: ExecutionRecord, files: CodeFile[]) => void;
   onDelete?: (plan: ConversationDeletion) => Promise<void>;
+  revisions?: RevisionStore;
   log?: Log;
 };
 
@@ -84,6 +89,8 @@ export type CompletedExecution = {
   decisions: Array<{ question: string; answer: string }>;
   codebaseId: string;
   filePaths: string[];
+  /** Sanitized task traces and verification runs of the Ready build. */
+  diagnostics?: ExecutionDiagnostics | null;
 };
 
 export function createConversationService(db: ConversationDatabase, options: ServiceOptions = {}) {
@@ -91,9 +98,12 @@ export function createConversationService(db: ConversationDatabase, options: Ser
   const id = options.id ?? (() => randomUUID());
   const log = options.log ?? conversationEvent;
   const readFiles = options.readFiles ?? (() => []);
+  const hasFiles = options.hasFiles ?? ((userId: string, codebaseId: string) => readFiles(userId, codebaseId).length > 0);
   const writeFiles = options.writeFiles;
   const onFiles = options.onFiles;
   const onDelete = options.onDelete;
+  const revisions = options.revisions;
+  const restoredPreviews = new Set<string>();
 
   function closed(conversationId: string) {
     return db.sealed(conversationId) || conversationClosed(conversationId);
@@ -107,7 +117,7 @@ export function createConversationService(db: ConversationDatabase, options: Ser
     return row;
   }
 
-  async function snapshot(tx: ConversationTx, conversation: ConversationRecord): Promise<Omit<ConversationWorkspace, 'files'>> {
+  async function snapshot(tx: ConversationTx, conversation: ConversationRecord): Promise<Omit<ConversationWorkspace, 'revisions'>> {
     const [messages, clarifications, specs, executions] = await Promise.all([
       tx.messages(conversation.id),
       tx.clarifications(conversation.id),
@@ -117,19 +127,44 @@ export function createConversationService(db: ConversationDatabase, options: Ser
     return { conversation, messages, clarifications, specs, executions };
   }
 
-  function attachFiles(userId: string, executions: ExecutionRecord[]) {
-    const files: Record<string, CodeFile[]> = {};
-    for (const execution of executions) {
-      let read: CodeFile[] = [];
-      try {
-        read = readFiles(userId, execution.codebaseId).filter((file) => SAFE_PATH.test(file.path));
-      } catch {
-        read = [];
-      }
-      onFiles?.(userId, execution, read);
-      files[execution.id] = read.filter((file) => file.path !== '.deplai/preview.html').slice(0, 200);
+  function legacyFiles(userId: string, execution: ExecutionRecord): CodeFile[] {
+    try {
+      return readFiles(userId, execution.codebaseId).filter((file) => SAFE_PATH.test(file.path)).slice(0, 200);
+    } catch {
+      return [];
     }
-    return files;
+  }
+
+  function hasLegacyFiles(userId: string, execution: ExecutionRecord) {
+    try {
+      return hasFiles(userId, execution.codebaseId);
+    } catch {
+      return false;
+    }
+  }
+
+  async function ownedExecution(userId: string, conversationId: string, executionId: string) {
+    if (!UUID.test(executionId)) throw new ConversationAccessError(404);
+    return db.transaction(async (tx) => {
+      await owned(tx, userId, conversationId);
+      const executions = [...await tx.executions(conversationId)].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+      const index = executions.findIndex((item) => item.id === executionId.toLowerCase());
+      const execution = executions[index];
+      if (!execution || execution.userId !== userId) throw new ConversationAccessError(404);
+      return { execution, previous: index > 0 ? executions[index - 1] : null };
+    });
+  }
+
+  /** A document preview lives in process memory; after a restart it is rebuilt once from the durable preview artifact. */
+  async function restorePreviews(userId: string, executions: ExecutionRecord[]) {
+    if (!onFiles) return;
+    for (const execution of executions) {
+      if (!execution.previewId || restoredPreviews.has(execution.previewId)) continue;
+      restoredPreviews.add(execution.previewId);
+      const html = revisions ? await revisions.readArtifact(userId, execution.id, 'preview.html').catch(() => null) : null;
+      const files = html ? [{ path: '.deplai/preview.html', contents: html }] : legacyFiles(userId, execution);
+      if (files.length) onFiles(userId, execution, files);
+    }
   }
 
   async function workspace(userId: string, conversationId: string): Promise<ConversationWorkspace> {
@@ -137,9 +172,10 @@ export function createConversationService(db: ConversationDatabase, options: Ser
     log('conversation.hydration.started', { conversationId, userId });
     try {
       const loaded = await db.transaction(async (tx) => snapshot(tx, await reconcileStale(tx, await owned(tx, userId, conversationId))));
-      const files = attachFiles(userId, loaded.executions);
+      await restorePreviews(userId, loaded.executions);
+      const summaries = await revisionSummaries(revisions, loaded.executions, (execution) => hasLegacyFiles(userId, execution));
       log('conversation.hydration.completed', { conversationId, userId, messages: loaded.messages.length, executions: loaded.executions.length });
-      return { ...loaded, files };
+      return { ...loaded, revisions: summaries };
     } catch (error) {
       log('conversation.hydration.failed', { conversationId, userId });
       throw error;
@@ -268,6 +304,27 @@ export function createConversationService(db: ConversationDatabase, options: Ser
 
     workspace,
 
+    /** Durable source view of one build. Checks session ownership and that the build belongs to the conversation. */
+    async executionRevision(userId: string, conversationId: string, executionId: string, revisionId?: string | null): Promise<ExecutionRevisionView> {
+      const { execution, previous } = await ownedExecution(userId, conversationId, executionId);
+      return executionRevisionView({ store: revisions, userId, execution, previous, revisionId, readLegacy: (item) => legacyFiles(userId, item) });
+    },
+
+    async executionFile(userId: string, conversationId: string, executionId: string, revisionId: string, path: string): Promise<RevisionFileContent | null> {
+      const { execution } = await ownedExecution(userId, conversationId, executionId);
+      return executionRevisionFile({ store: revisions, userId, execution, revisionId, path, readLegacy: (item) => legacyFiles(userId, item) });
+    },
+
+    async executionBaselineFile(userId: string, conversationId: string, executionId: string, revisionId: string, path: string): Promise<RevisionFileContent | null> {
+      const { execution, previous } = await ownedExecution(userId, conversationId, executionId);
+      return executionBaselineFile({ store: revisions, userId, execution, previous, revisionId, path });
+    },
+
+    async executionArchive(userId: string, conversationId: string, executionId: string, revisionId: string | null): Promise<RevisionArchive | null> {
+      const { execution } = await ownedExecution(userId, conversationId, executionId);
+      return executionRevisionArchive({ store: revisions, userId, execution, revisionId });
+    },
+
     async beginRequest(userId: string, conversationId: string, text: string) {
       const request = text.trim();
       if (request.length < 8 || request.length > 2000) throw new ConversationRequestError(400, 'Describe the product in one specific request.');
@@ -381,12 +438,45 @@ export function createConversationService(db: ConversationDatabase, options: Ser
       });
     },
 
-    async beginRun(userId: string, conversationId: string, clarificationId: string, answers: ConversationAnswer[]) {
+    async beginRun(userId: string, conversationId: string, clarificationId: string, answers: ConversationAnswer[], options: { retry?: boolean; fixOf?: string } = {}) {
       return db.transaction(async (tx) => {
         const conversation = await owned(tx, userId, conversationId);
         const clarifications = await tx.clarifications(conversationId);
         const clarification = clarifications.find((item) => item.id === clarificationId && item.userId === userId);
         if (!clarification) throw new ConversationRequestError(409, 'These questions are no longer waiting for answers.');
+        let fixTarget: ExecutionRecord | null = null;
+        if (options.fixOf !== undefined) {
+          if (!UUID.test(options.fixOf)) throw new ConversationRequestError(400, 'Choose a build to fix.');
+          const target = await tx.findExecution(options.fixOf.toLowerCase());
+          if (!target || target.userId !== userId || target.conversationId !== conversationId) throw new ConversationAccessError(404);
+          if (target.status !== 'blocked' && target.status !== 'failed') throw new ConversationRequestError(409, 'Only a failed or stopped build can be fixed.');
+          if (target.clarificationId !== clarification.id) throw new ConversationRequestError(409, 'This build belongs to an earlier request. Retry the latest request instead.');
+          fixTarget = target;
+        }
+        if (options.retry || fixTarget) {
+          if (conversation.status !== 'blocked' && conversation.status !== 'paused') {
+            throw new ConversationRequestError(409, 'Only a stopped or paused build can be retried.');
+          }
+          const latest = [...clarifications].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)).at(-1);
+          if (latest?.id !== clarification.id) throw new ConversationRequestError(409, 'Only the latest request can be retried.');
+          const messages = await tx.messages(conversationId);
+          const specified = messages.find((item) => item.kind === 'understanding' && item.refId === clarification.id)?.sequence ?? 0;
+          if (messages.some((item) => item.kind === 'request' && item.sequence > specified)) {
+            throw new ConversationRequestError(409, 'The latest request did not reach a specification. Send it again instead of retrying.');
+          }
+          if (clarification.status !== 'accepted' && clarification.questions.length > 0) {
+            throw new ConversationRequestError(409, 'Answer the open questions before retrying.');
+          }
+          const accepted = { ...clarification, status: 'accepted' as const };
+          if (clarification.status !== 'accepted') await tx.updateClarification({ ...accepted, updatedAt: now() });
+          await append(tx, conversation, 'assistant', 'milestone', fixTarget
+            ? `Fixing build ${fixTarget.id.slice(0, 8)} from its failed revision. Completed tasks are reused when their contracts are unchanged; the failed step runs again with its verifier evidence.`
+            : 'Retrying the build from the accepted specification.', clarification.id);
+          const next = touch(conversation, 'writing');
+          await tx.updateConversation(next);
+          log('conversation.stream.attached', { conversationId, userId, phase: 'writing', clarificationId, retry: 1, fixOf: fixTarget?.id ?? null });
+          return { ...(await snapshot(tx, next)), clarification: accepted, fixTarget };
+        }
         const hasQuestions = clarification.questions.length > 0;
         if (hasQuestions) {
           if (clarification.status !== 'open') throw new ConversationRequestError(409, 'These questions are no longer waiting for answers.');
@@ -411,7 +501,31 @@ export function createConversationService(db: ConversationDatabase, options: Ser
         const next = touch(conversation, 'writing');
         await tx.updateConversation(next);
         log('conversation.stream.attached', { conversationId, userId, phase: 'writing', clarificationId });
-        return { ...(await snapshot(tx, next)), clarification: applied };
+        return { ...(await snapshot(tx, next)), clarification: applied, fixTarget: null };
+      });
+    },
+
+    /** Starts a build that edits a finished build's final revision with one requested change. */
+    async beginModify(userId: string, conversationId: string, executionId: string, text: string) {
+      const request = text.trim();
+      if (request.length < 8 || request.length > 2000) throw new ConversationRequestError(400, 'Describe the change in one specific request.');
+      if (!UUID.test(executionId)) throw new ConversationRequestError(400, 'Choose a finished build to change.');
+      return db.transaction(async (tx) => {
+        const conversation = await owned(tx, userId, conversationId);
+        if (conversation.status !== 'done' && conversation.status !== 'blocked' && conversation.status !== 'paused') {
+          throw new ConversationRequestError(409, 'This conversation is still working. Wait for it to finish before changing the app.');
+        }
+        const target = await tx.findExecution(executionId.toLowerCase());
+        if (!target || target.userId !== userId || target.conversationId !== conversationId) throw new ConversationAccessError(404);
+        if (target.status !== 'ready') throw new ConversationRequestError(409, 'Only a finished build can be changed. Fix or retry this build first.');
+        const clarification = (await tx.clarifications(conversationId)).find((item) => item.id === target.clarificationId && item.userId === userId);
+        if (!clarification) throw new ConversationRequestError(409, 'The specification of this build is no longer available.');
+        await append(tx, conversation, 'user', 'change', request, target.id);
+        await append(tx, conversation, 'assistant', 'milestone', `Changing build ${target.id.slice(0, 8)} from its final revision. The specification gains the change and only the affected files are edited, then the preview is checked again.`, clarification.id);
+        const next = touch(conversation, 'writing');
+        await tx.updateConversation(next);
+        log('conversation.stream.attached', { conversationId, userId, phase: 'writing', clarificationId: clarification.id, modifyOf: target.id });
+        return { ...(await snapshot(tx, next)), clarification: { ...clarification, status: 'accepted' as const }, fixTarget: null, modifyTarget: { execution: target, request } };
       });
     },
 
@@ -492,7 +606,7 @@ export function createConversationService(db: ConversationDatabase, options: Ser
           quality: input.quality,
           events: input.events.filter((item) => typeof item === 'string').slice(0, 80),
           decisions: input.decisions.filter((item) => item && typeof item.question === 'string' && typeof item.answer === 'string').slice(0, 20),
-          diagnostics: null,
+          diagnostics: input.diagnostics ? { ...input.diagnostics, failure: null } : null,
           progress: closeProgress(existing?.progress ?? null, {
             executionId: input.executionId,
             conversationId: input.conversationId,
@@ -561,6 +675,13 @@ export function createConversationService(db: ConversationDatabase, options: Ser
           const runtime = await import('./preview-runtime');
           const stopped = await runtime.stopRuntimesForConversation(conversationId);
           if (!stopped.ok) cleanupFailed = true;
+        } catch {
+          cleanupFailed = true;
+        }
+        try {
+          const v1 = await import('./v1/preview');
+          await v1.stopV1PreviewsForConversation(conversationId);
+          for (const execution of plan.executions) await v1.stopV1PreviewsForExecution(execution.id);
         } catch {
           cleanupFailed = true;
         }

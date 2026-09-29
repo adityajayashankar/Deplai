@@ -69,7 +69,7 @@ function parseSessions(raw: string | null): AgentSessionRecord[] {
       if (!item || typeof item !== 'object') return [];
       const session = item as Partial<AgentSessionRecord>;
       if (typeof session.id !== 'string' || typeof session.title !== 'string') return [];
-      const phase = session.phase === 'asking' || session.phase === 'writing' || session.phase === 'done' ? session.phase : 'idle';
+      const phase: AgentSessionPhase = session.phase === 'asking' || session.phase === 'writing' || session.phase === 'done' ? session.phase : 'idle';
       return [{
         id: session.id,
         title: session.title,

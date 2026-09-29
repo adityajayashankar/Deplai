@@ -8,7 +8,7 @@ import { OpenAICompatibleAdapter } from '../ai-platform/providers/openai-compati
 import { AiPlatformError } from '../ai-platform/errors';
 import type { AgentManifest } from './agent-contract';
 import type { AgentModel, AgentModelTurn } from './agent-model';
-import { createPiAgentRuntime, LENGTH_CONTINUATION_MESSAGE } from './agent-runtime';
+import { createLegacyAgentRuntime, LENGTH_CONTINUATION_MESSAGE } from './agent-runtime';
 import type { BuildScope } from './contracts';
 import { executeBuildTask } from './task-executor';
 import type { BuildTask } from './task-graph';
@@ -86,7 +86,7 @@ test('complete_task does not succeed while required verification has never run',
       }
       return done('artifact exists');
     } };
-    const runtime = createPiAgentRuntime({ model, completion: requirements([['node', '--test']]) });
+    const runtime = createLegacyAgentRuntime({ model, completion: requirements([['node', '--test']]) });
     const id = await runtime.createSession(manifest(root, { maxIterations: 3 }));
     const result = await runtime.executeTask(id, 'Finish the schema.');
     const body = JSON.parse(observed) as { ok: boolean; code: string; verification: { command: string[]; exitCode: number; summary: string } };
@@ -110,7 +110,7 @@ test('complete_task auto-runs verification and completes only after it passes', 
     await writeFile(path.join(root, 'database', 'check.test.js'), PASSING_TEST);
     let calls = 0;
     const model: AgentModel = { async complete() { calls += 1; return done('schema checked'); } };
-    const runtime = createPiAgentRuntime({ model, completion: requirements([['node', '--test']]) });
+    const runtime = createLegacyAgentRuntime({ model, completion: requirements([['node', '--test']]) });
     const id = await runtime.createSession(manifest(root));
     const result = await runtime.executeTask(id, 'Finish the schema.');
     assert.equal(result.status, 'completed', result.text);
@@ -137,7 +137,7 @@ test('a failed verification can be repaired and then rerun to completion', async
       if (phase === 'repair' && blob.includes('Updated database/check.test.js')) return done('tests repaired');
       return done('claimed');
     } };
-    const runtime = createPiAgentRuntime({ model, completion: requirements([['node', '--test']]) });
+    const runtime = createLegacyAgentRuntime({ model, completion: requirements([['node', '--test']]) });
     const id = await runtime.createSession(manifest(root));
     const result = await runtime.executeTask(id, 'Finish the schema.');
     assert.equal(result.status, 'completed', result.code);
@@ -161,7 +161,7 @@ test('a passed verification becomes stale after a later file change and must rer
       if (calls === 3) return turn({ toolCalls: [{ id: 'w2', name: 'write', arguments: { path: 'database/note.txt', content: 'revision B\n' } }] });
       return done('checked at B');
     } };
-    const runtime = createPiAgentRuntime({ model, completion: requirements([['node', '--test']]) });
+    const runtime = createLegacyAgentRuntime({ model, completion: requirements([['node', '--test']]) });
     const id = await runtime.createSession(manifest(root));
     const first = await runtime.executeTask(id, 'Check the schema.');
     const second = await runtime.followUp(id, 'Change the note and check again.');
@@ -181,7 +181,7 @@ test('a task with no verification commands is not blocked by verification state'
   try {
     let calls = 0;
     const model: AgentModel = { async complete() { calls += 1; return done('schema only'); } };
-    const runtime = createPiAgentRuntime({
+    const runtime = createLegacyAgentRuntime({
       model,
       completion: { expectedArtifacts: ['database/schema.sql'], acceptanceCriteria: ['schema exists'], verificationCommands: [] },
     });
@@ -199,7 +199,7 @@ test('an allowed skip is explicit and a disallowed skip cannot complete', async 
   const deniedRoot = await workspace();
   try {
     const allowedModel: AgentModel = { async complete() { return done('browser deferred'); } };
-    const allowedRuntime = createPiAgentRuntime({ model: allowedModel, completion: requirements([['npx', 'playwright', 'test']]) });
+    const allowedRuntime = createLegacyAgentRuntime({ model: allowedModel, completion: requirements([['npx', 'playwright', 'test']]) });
     const allowed = await allowedRuntime.executeTask(await allowedRuntime.createSession(manifest(allowedRoot)), 'Check the browser flow.');
     assert.equal(allowed.status, 'completed');
     assert.equal(allowed.verification?.[0]?.state, 'skipped');
@@ -207,7 +207,7 @@ test('an allowed skip is explicit and a disallowed skip cannot complete', async 
     assert.equal(allowed.verification?.[0]?.exitCode, undefined);
 
     const deniedModel: AgentModel = { async complete() { return done('npm claimed'); } };
-    const deniedRuntime = createPiAgentRuntime({ model: deniedModel, completion: requirements([['npm', 'test']], 'forbid') });
+    const deniedRuntime = createLegacyAgentRuntime({ model: deniedModel, completion: requirements([['npm', 'test']], 'forbid') });
     const denied = await deniedRuntime.executeTask(await deniedRuntime.createSession(manifest(deniedRoot, { taskId: 'task-denied' })), 'Run npm test.');
     assert.equal(denied.status, 'failed');
     assert.equal(denied.code, 'VERIFICATION_UNAVAILABLE');
@@ -215,7 +215,7 @@ test('an allowed skip is explicit and a disallowed skip cannot complete', async 
     assert.notEqual(denied.verification?.[0]?.state, 'skipped');
     assert.ok(denied.completionRejectionReasons?.includes('verification_unavailable'));
 
-    const browserDenied = createPiAgentRuntime({
+    const browserDenied = createLegacyAgentRuntime({
       model: { async complete() { return done('playwright claimed'); } },
       completion: requirements([['npx', 'playwright', 'test']], 'forbid'),
     });
@@ -293,7 +293,7 @@ test('an empty length provider response reaches the runtime and continues', asyn
       assert.match(input.messages.map(message => message.content).join('\n'), new RegExp(LENGTH_CONTINUATION_MESSAGE.split('\n')[0]));
       return done('continued');
     } };
-    const runtime = createPiAgentRuntime({ model, completion: { expectedArtifacts: ['database/schema.sql'], acceptanceCriteria: [], verificationCommands: [] } });
+    const runtime = createLegacyAgentRuntime({ model, completion: { expectedArtifacts: ['database/schema.sql'], acceptanceCriteria: [], verificationCommands: [] } });
     const result = await runtime.executeTask(await runtime.createSession(manifest(root, { taskId: 'task-length' })), 'Continue the schema.');
     assert.equal(result.status, 'completed');
     assert.equal(result.budget?.lengthTruncations, 1);

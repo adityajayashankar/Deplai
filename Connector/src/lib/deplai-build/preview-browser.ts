@@ -264,7 +264,7 @@ async function openBrowser(options?: CaptureOptions): Promise<{ browser: RenderB
   if (options?.launch) return { browser: await options.launch(), close: true };
   if (!sharedBrowser) {
     sharedBrowser = import('playwright').then((loaded) => {
-      const chromium = (loaded as { chromium?: { launch: (options: { headless: boolean }) => Promise<RenderBrowser> } }).chromium;
+      const chromium = (loaded as unknown as { chromium?: { launch: (options: { headless: boolean }) => Promise<RenderBrowser> } }).chromium;
       if (!chromium) throw new Error('Playwright did not provide Chromium.');
       return chromium.launch({ headless: true });
     }).catch((error: unknown) => {

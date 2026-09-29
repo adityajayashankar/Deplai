@@ -14,6 +14,7 @@ export type QualityDimensions = {
   visual: boolean;
   responsive: boolean;
   accessibility: boolean;
+  security: boolean;
   code: boolean;
   previewIdentity: boolean;
 };
@@ -39,6 +40,8 @@ export function evaluateReadyGate(input: {
   behaviorPassed: boolean;
   visualCaptured: boolean;
   visualPassed: boolean;
+  accessibilityPassed?: boolean;
+  securityPassed?: boolean;
   codePassed: boolean;
   previewMatches: boolean;
   criticBlockers: string[];
@@ -70,7 +73,8 @@ export function evaluateReadyGate(input: {
     behavior: input.behaviorPassed && !seed,
     visual: input.visualCaptured && input.visualPassed,
     responsive: input.app.responsiveRequirements.length === 0 || /@media|mobile/i.test(corpus),
-    accessibility: /label|aria-|button/i.test(frontendFile),
+    accessibility: input.app.profile === 'application' ? input.accessibilityPassed === true : /label|aria-|button/i.test(frontendFile),
+    security: input.app.profile === 'application' ? input.securityPassed === true : true,
     code: input.codePassed && !seed,
     previewIdentity: input.previewMatches && input.health?.executionId !== 'stale',
   };
@@ -155,9 +159,13 @@ export function visualReviewAllowed(shots: { desktop?: boolean; mobile?: boolean
   return { pass: true, reason: 'Pixels were captured for desktop and mobile.' };
 }
 
+// Case-sensitive and comment-anchored: "todo" is a common task status value, not an unfinished marker.
+const UNFINISHED_MARKER = /(?:#|\/\/|\/\*|<!--|--)\s*(?:TODO|FIXME)\b|\bTODO:/;
+const PLACEHOLDER_COPY = /placeholder data|lorem ipsum|DEPLAI_ACCEPTANCE_HACK|fake persistence/i;
+
 export function codeReview(app: AppSpec, files: Record<string, string>): string[] {
   const findings: string[] = [];
-  const corpus = Object.values(files).join('\n');
+  const corpus = Object.entries(files).filter(([name]) => /^(apps|database)\//.test(name)).map(([, contents]) => contents).join('\n');
   const backend = files['apps/api/main.py'] ?? '';
   const route = files['apps/api/route.ts'] ?? '';
   const webPackage = files['apps/web/package.json'] ?? '';
@@ -165,6 +173,6 @@ export function codeReview(app: AppSpec, files: Record<string, string>): string[
   if (app.auth.required && backend && !/role|Depends|HTTPException/i.test(backend)) findings.push('FastAPI source does not show a role or auth check.');
   if (app.stack.database.value === 'postgres' && backend && !/\b(psycopg|sqlalchemy|asyncpg)\b/.test(backend)) findings.push('PostgreSQL is locked but FastAPI does not use a database driver.');
   if (app.stack.frontend.value === 'nextjs' && webPackage && !/"next"/.test(webPackage)) findings.push('Next.js is locked but package.json does not depend on it.');
-  if (/TODO|placeholder data|lorem ipsum|DEPLAI_ACCEPTANCE_HACK|fake persistence/i.test(corpus)) findings.push('Placeholder or unfinished copy remains.');
+  if (UNFINISHED_MARKER.test(corpus) || PLACEHOLDER_COPY.test(corpus)) findings.push('Placeholder or unfinished copy remains.');
   return findings;
 }

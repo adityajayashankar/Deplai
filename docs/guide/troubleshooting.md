@@ -1,106 +1,121 @@
 # Troubleshooting
 
-Troubleshoot DeplAI by identifying the failed boundary: browser, Connector, project authorization, execution service, external provider, generated artifact, or deployed application.
+When a build stops, a preview does not start, or an application does not look or behave as expected, use this guide to identify what happened and choose the best recovery action.
 
-## First five checks
+---
 
-1. Record the project, session, run, and deployment identifiers shown in the UI.
-2. Confirm the selected project and active organization.
-3. Read the last durable log or event and note its stage.
-4. Decide whether the failure occurred before or after an external side effect.
-5. Retry only if source, credentials, policy, and decisions remain valid.
+## Quick action guide
 
-## Authentication and session
+When an issue occurs, DeplAI provides distinct actions:
 
-| Symptom | Likely boundary | What to check |
+| Action | When to use | What DeplAI does |
 | --- | --- | --- |
-| GitHub login returns configuration error | Connector OAuth configuration | Client id/secret are present and the callback exactly matches the public application URL |
-| State mismatch or login loop | Browser session/callback origin | Cookies are enabled, callback uses the same canonical origin, and the OAuth attempt is not older than ten minutes |
-| Login works but repositories are missing | GitHub App, not OAuth | Installation exists, repository is granted, and installation sync succeeds |
-| Signed in but API returns unauthorized | Expired session or token | Refresh session; validate the personal API token format and ownership scope |
+| **Retry** | You want a fresh build attempt from the same product request. | Starts a new build attempt from the accepted request without carrying forward failed code. |
+| **Ask DeplAI to fix** | The application was created but a check or workflow failed. | Uses the unsuccessful build and its recorded failure details as the starting point to repair that build. |
+| **Change request** | The application is Ready or needs different features/design. | Submits an updated or clarified request in **Modify** mode to change the existing application. |
+| **Review checks and activity** | You need to understand what happened before choosing an action. | Inspects the **Checks** and **Logs** panels to see which step or user flow did not pass. |
 
-GitHub OAuth authenticates the user. GitHub App installation authorizes repository access. Diagnose them independently.
+---
 
-## Project and repository
+## Build failed
 
-| Symptom | Check |
-| --- | --- |
-| Wrong project content | Project picker, active organization, repository revision, ZIP version |
-| GitHub source is stale | Refresh installation/repository and start a new run |
-| ZIP cannot be read | Archive integrity, supported structure, upload ownership, extraction result |
-| Access forbidden | Project ownership, organization membership, role permission, installation ownership |
+A **Build failed** status means DeplAI encountered a problem while creating the application before it could start a working preview.
 
-## Security scan
+### Common causes
 
-| Symptom | Response |
-| --- | --- |
-| Module skipped | Read the skip reason; confirm required manifests, files, image, credentials, or DAST URL exist |
-| Scanner image unavailable | Restore container registry/network access and pre-pull required worker images |
-| Empty report | Distinguish a clean result from a parser/tool failure using module status and raw diagnostics |
-| DAST rejected | Verify the asset, authorization grant, target hostname, and public reachability |
-| Cloud scan rejected | Supply authorized AWS credentials and region; do not reuse unrelated deploy credentials casually |
-| Findings changed unexpectedly | Compare source revision, scanner database freshness, selected modules, and target environment |
+- **Conflicting or ambiguous requirements:** The product request contained contradictory features (for example, requiring anonymous guest checkout while simultaneously mandating strict verified user accounts for all actions).
+- **Overly broad initial scope:** The initial prompt requested too many complex systems at once, exceeding a single generation boundary.
+- **Temporary generation interruption:** A service interruption occurred during code creation.
 
-## Remediation and customization
+### Recommended actions
 
-| Symptom | Response |
-| --- | --- |
-| No patch generated | Confirm selected findings/files are patchable and that an eligible free platform remediation model is available; refresh the model list or retry later if it is not. |
-| Context limit | Reduce finding scope or customization breadth. Remediation selects only eligible free platform models; other workflows may offer a permitted larger-context model. |
-| Diff rejected | Inspect path, applicability, protected-file, and validation errors; do not bypass the validator |
-| Preview fails | Check package install/start diagnostics and required environment-variable names |
-| Preview looks correct but tests fail | Treat tests and functional validation as authoritative; revise the change |
-| GitHub PR fails | Confirm installation permissions, branch/default branch, and repository grant |
+1. **Check Logs:** Open the **Logs** panel to see the last recorded activity (such as *Understanding application* or *Building application*).
+2. **Use Retry:** If the request is clear and you want a fresh build attempt, click **Retry**.
+3. **Refine your request:** If the request was very long or broad, narrow the initial request to the core product workflows and use [Modify](modify.md) later to add secondary features.
 
-## Models and BYOK
+---
 
-| Symptom | Response |
-| --- | --- |
-| Credential invalid | Validate exact provider/key pairing and rotate if revoked for a feature that supports BYOK. Security remediation does not use a BYOK credential. |
-| Model unavailable | For remediation, refresh the eligible free platform list or retry later. For other features, confirm the provider model id and account entitlement, then choose another catalog model. |
-| Rate limited | Wait for reset. General workflows may use an allowed fallback; remediation remains on its platform free-model route. |
-| Quota exceeded | Increase provider quota or select a permitted credential source |
-| Policy denied | Review organization provider/model/access-mode restrictions |
-| Usage missing | Confirm the request reached the shared gateway; legacy/fallback paths may report differently |
+## Preview unavailable
 
-## Deployment planning and Terraform
+A **Preview unavailable** or **Preview could not start** status means that although code was created, the preview runtime could not start or maintain the running application.
 
-| Symptom | Response |
-| --- | --- |
-| Analysis contradicts source | Review conflicting evidence and rerun after refreshing the repository |
-| Estimate exceeds budget | Change requirements or choose a lower tier before Terraform generation |
-| Terraform validation fails | Read file and contract diagnostics; regenerate after correcting decisions |
-| Plan includes unexpected replacement | Stop; inspect state, source revision, environment, and changed variables |
-| Apply waits | Explicit plan confirmation or organization approval may still be required |
-| Workspace locked | Identify the active lease/run before attempting supported lock recovery |
-| AWS permission error | Add only the missing action/resource scope or choose an approved account |
+### Common causes
 
-## Deployment runtime
+- **Startup issue:** The generated application encountered a missing dependency or configuration issue when launching.
+- **Temporary runtime stop:** The temporary preview environment stopped after a period of inactivity or a workspace refresh.
+- **Version mismatch:** The inspector is displaying a historical version whose temporary runtime is not actively running.
 
-| Symptom | Response |
-| --- | --- |
-| Infrastructure complete, app unavailable | Inspect bootstrap phase, service logs, configuration, database connectivity, then HTTP health |
-| Bootstrap cannot build database URL | Verify endpoint, port, database name, user, and encoded password inputs |
-| Health check fails | Confirm listener port, health path, security group, reverse proxy, TLS, and application logs |
-| Retry would create duplicates | Inspect Terraform state and AWS resources before another apply |
-| Rollback fails | Verify previous artifact and executor support; handle database changes separately |
+### Recommended actions
 
-## Retry decision
+1. **Check the version under review:** Previews run for the active build. If you selected an older saved version in **Files**, the preview runtime for that older version may be stopped.
+2. **Use Ask DeplAI to fix:** If the preview failed during the latest build, click **Ask DeplAI to fix** (or select **Fix** in the composer). DeplAI will inspect the startup diagnostics and repair the application.
+3. **Inspect saved source:** Even when a temporary preview is unavailable, your code is never lost. Open **Files** to browse the saved source code or use **Download code** to retrieve it.
 
-```mermaid
-flowchart TD
-  F[Failure] --> C{Inputs changed?}
-  C -->|Yes| N[Start a new run]
-  C -->|No| E{External side effect?}
-  E -->|Unknown or yes| I[Inspect external state]
-  E -->|No| T{Transient error?}
-  T -->|Yes| R[Retry supported stage]
-  T -->|No| X[Correct configuration or source]
-  I --> T
-```
+---
 
-## Escalation packet
+## Application needs attention
 
-Include identifiers, UTC timestamp, stage, sanitized error code/message, source revision, selected model/access mode, environment, whether an external mutation occurred, and the last known-good state. Never include OAuth secrets, provider keys, AWS secret keys, session cookies, private keys, or unredacted Terraform sensitive outputs.
+A build ends in **Needs attention** when DeplAI started the application, but one or more required product checks did not pass, and automated improvements were unable to resolve the issue within the current build cycle.
 
-Related: [Artifacts and recovery](artifacts-and-state.md) | [Production operations](production-operations.md) | [Sessions](sessions.md)
+### Common causes
+
+- **A required workflow did not pass:** An essential journey (such as signing in, adding an item to a cart, or submitting a booking) did not behave correctly during evaluation.
+- **Material visual or layout issues:** Key screens showed severe display problems, broken elements, or unreadable navigation on desktop or mobile views.
+- **Required feature missing:** An explicit requirement from your prompt was not detected during verification.
+
+### Recommended actions
+
+1. **Open Checks:** Switch to the **Checks** panel to see which validation step failed (for example, *Workflow check: patient booking* or *Desktop and mobile presentation*).
+2. **Review the running preview:** If **Preview available** is still active, test the failing screen yourself to see the current behavior.
+3. **Use Ask DeplAI to fix:** Click **Ask DeplAI to fix** to direct DeplAI to resolve the specific check failure.
+4. **Use Modify with specific guidance:** If DeplAI struggled with a specific screen layout, send a targeted modification describing the desired appearance.
+
+---
+
+## A requested feature is missing
+
+If DeplAI completed the build and marked it **Ready**, but you notice a feature from your original description is missing or incomplete:
+
+### Common causes
+
+- The original prompt focused heavily on other aspects of the application, and the missing feature was not given sufficient detail.
+- The feature requires specific demonstration data or role access to be visible in the preview.
+
+### Recommended actions
+
+1. **Check demonstration roles and navigation:** Verify whether the feature is located under an administrator area or requires signing in as a specific role.
+2. **Use Modify:** Send a targeted change request in the conversation.
+   *Example:*
+   > "Add a customer review and rating section below the product details on the product page."
+3. **Attach relevant files:** On the **Files** panel, locate the page component and attach it to your change request for extra precision.
+
+---
+
+## Modification did not produce expected result
+
+When you submit a change request using [Modify](modify.md), but the updated version does not reflect what you intended:
+
+### Common causes
+
+- **Vague request phrasing:** Requests like "make it look nicer" or "fix the dashboard" leave too much room for interpretation.
+- **Multiple competing changes:** Requesting ten distinct visual and functional changes in a single prompt makes verification difficult.
+
+### Recommended actions
+
+1. **Revert to previous version:** Your previous saved version is safely preserved in history. Select the previous Ready build to view or download that version.
+2. **Send an explicit, focused change:** Describe the exact change you want, specifying the page, element, and expected behavior.
+   *Example:*
+   > "On the checkout page, make the order summary sticky on the right side and show a line item for estimated tax."
+3. **Submit incremental changes:** For major redesigns, request one screen or workflow modification at a time.
+
+---
+
+## Diagnostic support
+
+If an issue persists after trying Retry and Fix:
+
+- Note the **Build number** and **Application version** shown in the conversation inspector.
+- Review the **Checks** summary and the last entry in **Logs**.
+- Contact support at `support@deplai.tech` with your conversation link and the recorded activity summary.
+
+Related: [Checks](checks.md) | [Activity](activity.md) | [Ask DeplAI to fix](ask-deplai-to-fix.md) | [Retry a build](retry-a-build.md) | [FAQ](glossary.md)

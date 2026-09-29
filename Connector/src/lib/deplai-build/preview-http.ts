@@ -1,6 +1,6 @@
 import net from 'node:net';
 
-export function isLoopbackPreviewUrl(value: string, pathnames: string[] = ['/health', '/backend/health']): boolean {
+export function isLoopbackPreviewUrl(value: string, pathnames: string[] = ['/', '/health', '/backend/health']): boolean {
   try {
     const url = new URL(value);
     if (url.protocol !== 'http:') return false;

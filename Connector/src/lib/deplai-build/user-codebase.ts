@@ -27,6 +27,12 @@ export function readUserCodebase(userId: string, codebaseId: string): Array<{ pa
   return files;
 }
 
+export function hasUserCodebase(userId: string, codebaseId: string): boolean {
+  assertIdentifier(userId);
+  if (!/^[0-9a-f-]{36}$/i.test(codebaseId)) return false;
+  return fs.existsSync(codebaseRoot(userId, codebaseId));
+}
+
 function walkCodebase(root: string, dir: string, files: Array<{ path: string; contents: string }>) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (files.length >= 200) return;

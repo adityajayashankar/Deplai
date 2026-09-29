@@ -1,88 +1,131 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Check, Copy, ExternalLink } from 'lucide-react';
+import {
+  Command,
+  Eye,
+  FileCode2,
+  Link2,
+  ListChecks,
+  MessageSquarePlus,
+  MoreHorizontal,
+  PanelRight,
+  PanelRightClose,
+  Rocket,
+  RotateCcw,
+  ScrollText,
+  Square,
+} from 'lucide-react';
 import { SELECTED_PROJECT_STORAGE_KEY } from '@/features/deployment/state';
-import { AgentComposer, type AgentMode, type ComposerAttachment } from './agent-workspace/AgentComposer';
-import { AgentWorkspaceShell, type AgentDrawer } from './agent-workspace/AgentWorkspaceShell';
-import {
-  AgentCompletion,
-  AgentErrorCard,
-  AgentNoticeCard,
-  AgentQuestionCard,
-  AgentTurn,
-  AgentWarningCard,
-  FileActivity,
-  JumpToLatest,
-  UserBubble,
-} from './agent-workspace/AgentTimelineParts';
-import { BuildContextCard, BuildContextDialog } from './agent-workspace/BuildContextPanel';
-import { BuildProgress } from './agent-workspace/BuildProgress';
-import { toBuildContext, type BuildContextQuality } from './agent-workspace/build-context';
+import { AgentComposer, type ModeAvailability } from './agent-workspace/AgentComposer';
+import { AgentWorkspaceShell, type SidebarBuild, type SidebarConversation } from './agent-workspace/AgentWorkspaceShell';
+import { AgentNoticeCard, AgentQuestionCard, AgentTurn, JumpToLatest, UserBubble } from './agent-workspace/AgentTimelineParts';
+import { CommandPalette, type PaletteCommand } from './agent-workspace/CommandPalette';
+import { ExecutionBlock, type InspectorTab } from './agent-workspace/ExecutionBlock';
+import { WorkspaceInspector } from './agent-workspace/WorkspaceInspector';
 import { formatSessionWhen } from './agent-workspace/agent-sessions';
+import { Skeleton, StatusBadge } from './agent-workspace/status';
 import { aw, awFocus, awSerif } from './agent-workspace/tokens';
-import { previewMountDecision } from '@/lib/deplai-build/preview-frame';
-import { PreviewFrame } from './PreviewFrame';
-import { useAgentConversation } from './use-agent-conversation';
 import {
-  activeSpec,
-  conversationStatusLabel,
-  hydrationKind,
-  latestExecution,
-  openClarification,
-  showWaitingForAnswers,
-  visibleTranscript,
-} from '@/lib/deplai-build/conversation-view';
-import type { ClarificationRecord, CodeFile, ConversationRecord, ExecutionRecord, MessageRecord } from '@/lib/deplai-build/conversation-types';
+  activeArea,
+  buildNumber,
+  composeChange,
+  composeRequest,
+  modifyTarget,
+  conversationState,
+  dayGroup,
+  executionState,
+  failureChip,
+  failureView,
+  latestRequest,
+  previewView,
+  retryTarget,
+  revisionOf,
+  sortedExecutions,
+  transcriptItems,
+  type AgentMode,
+  type ContextChip,
+  type StatusView,
+} from './agent-workspace/workspace-model';
+import { useAgentConversation } from './use-agent-conversation';
+import { useExecutionRuntime } from './use-execution-runtime';
+import { hydrationKind, openClarification, showWaitingForAnswers } from '@/lib/deplai-build/conversation-view';
 import { deriveExecutionPresentation } from '@/lib/deplai-build/execution-progress';
+import type { ClarificationRecord, ConversationWorkspace, ExecutionRecord, MessageRecord } from '@/lib/deplai-build/conversation-types';
 
-const NO_MESSAGES: MessageRecord[] = [];
+const TABS: InspectorTab[] = ['preview', 'files', 'logs', 'checks', 'api', 'database'];
+const RUNTIME_TABS = new Set<InspectorTab>(['preview', 'logs', 'checks']);
+const MODIFY_MARK = '\n\nChange requested:';
+const DEBUG_MARK = '\n\nFix the previous build failure.';
+type InspectorState = { open: boolean; tab: InspectorTab; executionId: string };
 
-export default function AgentChat({ conversationId }: { conversationId?: string }) {
+const CLOSED: InspectorState = { open: false, tab: 'checks', executionId: '' };
+const scrollMemory = new Map<string, number>();
+const inspectorMemory = new Map<string, InspectorState>();
+
+/** `build` is an execution id, or a legacy 1-based build number from older links. */
+function initialInspector(executions: ExecutionRecord[], seed: { panel?: string; build?: string }): InspectorState {
+  const newest = executions.at(-1) ?? null;
+  const seededTab = TABS.find((item) => item === seed.panel);
+  const seededBuild = !seed.build ? undefined : /^\d+$/.test(seed.build) ? executions[Number(seed.build) - 1] : executions.find((item) => item.id === seed.build);
+  if (seededTab || seededBuild) {
+    return { open: true, tab: seededTab ?? 'checks', executionId: seededBuild && seededBuild.id !== newest?.id ? seededBuild.id : '' };
+  }
+  if (!newest || !window.matchMedia('(min-width: 1280px)').matches) return CLOSED;
+  return { open: true, tab: newest.status === 'ready' && newest.previewUrl ? 'preview' : newest.status === 'running' ? 'logs' : 'checks', executionId: '' };
+}
+
+export default function AgentChat({ conversationId, initialPanel, initialBuild }: { conversationId?: string; initialPanel?: string; initialBuild?: string }) {
   const router = useRouter();
   const session = useAgentConversation(conversationId);
   const [draft, setDraft] = useState('');
-  const [drawer, setDrawer] = useState<AgentDrawer>(null);
-  const [openFile, setOpenFile] = useState('');
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [mode, setMode] = useState<AgentMode>('build');
+  const [chips, setChips] = useState<ContextChip[]>([]);
+  const [inspector, setInspector] = useState<InspectorState>(CLOSED);
+  const [viewFor, setViewFor] = useState(conversationId);
+  const [initializedFor, setInitializedFor] = useState<string | null>(null);
+  const [seed, setSeed] = useState<{ panel?: string; build?: string }>({ panel: initialPanel, build: initialBuild });
+  const [focusTask, setFocusTask] = useState<string | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [projectName, setProjectName] = useState('DeplAI workspace');
   const [projectId, setProjectId] = useState<string | null>(null);
-  const [stickBottom, setStickBottom] = useState(true);
-  const [showJump, setShowJump] = useState(false);
-  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
-  const [filesOpen, setFilesOpen] = useState<Record<string, boolean>>({});
-  const [notesOpen, setNotesOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const [copyError, setCopyError] = useState('');
+  const [planName, setPlanName] = useState<string | null>(null);
   const [userName, setUserName] = useState('You');
   const [userEmail, setUserEmail] = useState('');
   const [userInitials, setUserInitials] = useState('YO');
-  const [selectedExecution, setSelectedExecution] = useState('');
+  const [stickBottom, setStickBottom] = useState(() => !(conversationId && scrollMemory.has(conversationId)));
+  const [showJump, setShowJump] = useState(() => Boolean(conversationId && scrollMemory.has(conversationId)));
+  const [now, setNow] = useState(() => Date.now());
   const scroller = useRef<HTMLDivElement>(null);
-  const bottom = useRef<HTMLDivElement>(null);
-  const scrolls = useRef(new Map<string, number>());
-  const drawers = useRef(new Map<string, AgentDrawer>());
-  const executionMemory = useRef(new Map<string, string>());
-  const fileMemory = useRef(new Map<string, string>());
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
-  const workspace = session.workspace;
-  const active = workspace && workspace.conversation.id === conversationId ? workspace : null;
-  const messages = active?.messages ?? NO_MESSAGES;
-  const rows = useMemo(() => visibleTranscript(messages), [messages]);
-  const execution = active ? latestExecution(active) : null;
-  const shownExecution = active?.executions.find((item) => item.id === selectedExecution) ?? execution;
+  const active = session.workspace && session.workspace.conversation.id === conversationId ? session.workspace : null;
+  const executions = useMemo(() => (active ? sortedExecutions(active) : []), [active]);
+  const latest = executions.at(-1) ?? null;
+  const shown = executions.find((item) => item.id === inspector.executionId) ?? latest;
+  const items = useMemo(() => (active ? transcriptItems(active) : []), [active]);
   const open = active ? openClarification(active) : null;
   const waiting = active ? showWaitingForAnswers(active) : false;
-  const presentation = useMemo(() => deriveExecutionPresentation(active), [active]);
+  const presentation = useMemo(() => deriveExecutionPresentation(active, now), [active, now]);
+  const retry = active ? retryTarget(active) : null;
   const status = active?.conversation.status ?? 'idle';
+  const working = session.busy || status === 'writing' || status === 'preparing';
+  const latestFailure = useMemo(() => failureView(latest), [latest]);
+  const runtime = useExecutionRuntime(conversationId, shown, inspector.open && RUNTIME_TABS.has(inspector.tab));
   const kind = conversationId
     ? hydrationKind({
       phase: session.load === 'denied' ? 'denied' : session.load === 'error' ? 'error' : session.load === 'ready' ? 'ready' : 'loading',
       messageCount: active?.messages.length ?? 0,
     })
     : session.load === 'ready' ? 'empty' : session.load === 'error' ? 'error' : 'loading';
+  const deployHref = projectId ? `/dashboard/deploy?projectId=${encodeURIComponent(projectId)}` : '/dashboard/deploy';
+
+  // ------------------------------------------------------------ profile chrome
 
   useEffect(() => {
     let cancelled = false;
@@ -90,11 +133,16 @@ export default function AgentChat({ conversationId }: { conversationId?: string 
       try {
         const stored = window.localStorage.getItem(SELECTED_PROJECT_STORAGE_KEY);
         setProjectId(stored);
-        const [projectsRes, sessionRes] = await Promise.all([
+        const [projectsRes, sessionRes, planRes] = await Promise.all([
           fetch('/api/projects', { cache: 'no-store' }),
           fetch('/api/auth/session', { cache: 'no-store' }),
+          fetch('/api/billing/plan-access', { cache: 'no-store' }).catch(() => null),
         ]);
         if (cancelled) return;
+        if (planRes?.ok) {
+          const plan = await planRes.json() as { plan_name?: unknown };
+          if (!cancelled) setPlanName(typeof plan.plan_name === 'string' && plan.plan_name ? plan.plan_name : null);
+        }
         if (projectsRes.ok) {
           const data = await projectsRes.json() as { projects?: Array<{ id: string; name: string }> };
           const list = Array.isArray(data.projects) ? data.projects : [];
@@ -109,8 +157,7 @@ export default function AgentChat({ conversationId }: { conversationId?: string 
           const name = payload.user?.name || payload.user?.login || payload.user?.email || 'You';
           setUserName(name);
           setUserEmail(payload.user?.email || '');
-          const initials = name.split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase() || '').join('');
-          setUserInitials(initials || 'YO');
+          setUserInitials(name.split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase() || '').join('') || 'YO');
         }
       } catch {
         /* profile chrome is optional */
@@ -119,63 +166,70 @@ export default function AgentChat({ conversationId }: { conversationId?: string 
     return () => { cancelled = true; };
   }, []);
 
-  useEffect(() => {
-    if (!conversationId || session.load !== 'ready' || !active) {
-      setDrawer(null);
-      return;
-    }
-    const remembered = drawers.current.get(conversationId);
-    if (remembered !== undefined) {
-      setDrawer(remembered);
-      return;
-    }
-    const latest = latestExecution(active);
-    setDrawer(latest?.status === 'ready' && latest.previewUrl ? 'preview' : null);
-  }, [active, conversationId, session.load]);
+  // ------------------------------------------------------------ per-conversation UI state
 
-  useEffect(() => {
-    if (!active) return;
-    const remembered = executionMemory.current.get(active.conversation.id);
-    const latest = latestExecution(active);
-    const next = remembered && active.executions.some((item) => item.id === remembered) ? remembered : latest?.id || '';
-    setSelectedExecution(next);
-    const rememberedFile = fileMemory.current.get(active.conversation.id);
-    const files = next ? active.files[next] ?? [] : [];
-    setOpenFile(rememberedFile && files.some((file) => file.path === rememberedFile) ? rememberedFile : files[0]?.path || '');
-  }, [active]);
-
-  useEffect(() => {
+  if (viewFor !== conversationId) {
+    setViewFor(conversationId);
     setDraft('');
-    setNotesOpen(false);
-    setStickBottom(!(conversationId && scrolls.current.has(conversationId)));
-    setShowJump(false);
-  }, [conversationId]);
+    setChips([]);
+    setMode('build');
+    setFocusTask(null);
+    setMenuOpen(false);
+    setShowJump(Boolean(conversationId && scrollMemory.has(conversationId)));
+    setStickBottom(!(conversationId && scrollMemory.has(conversationId)));
+    setInspector((conversationId && inspectorMemory.get(conversationId)) || CLOSED);
+  }
+
+  if (active && conversationId && initializedFor !== conversationId) {
+    setInitializedFor(conversationId);
+    const remembered = inspectorMemory.get(conversationId);
+    setInspector(remembered && !seed.panel && !seed.build ? remembered : initialInspector(executions, seed));
+    setSeed({});
+  }
 
   useEffect(() => {
-    setCopied(false);
-    setCopyError('');
-  }, [openFile, drawer, conversationId]);
+    if (conversationId && initializedFor === conversationId) inspectorMemory.set(conversationId, inspector);
+  }, [conversationId, initializedFor, inspector]);
+
+  useEffect(() => {
+    if (!conversationId || session.load !== 'ready' || !active) return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete('panel');
+    url.searchParams.delete('build');
+    if (inspector.open) {
+      url.searchParams.set('panel', inspector.tab);
+      if (inspector.executionId && shown && shown.id !== latest?.id) url.searchParams.set('build', shown.id);
+    }
+    if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url);
+  }, [active, conversationId, inspector, latest?.id, session.load, shown]);
+
+  useEffect(() => {
+    if (latest?.status !== 'running') return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [latest?.status]);
+
+  // ------------------------------------------------------------ scrolling
 
   useEffect(() => {
     const el = scroller.current;
     if (!el || session.load !== 'ready') return;
     if (stickBottom) {
       el.scrollTop = el.scrollHeight;
-      setShowJump(false);
       return;
     }
-    const saved = conversationId ? scrolls.current.get(conversationId) : undefined;
+    const saved = conversationId ? scrollMemory.get(conversationId) : undefined;
     if (saved != null) el.scrollTop = saved;
-  }, [conversationId, messages.length, session.busy, session.load, stickBottom]);
+  }, [conversationId, items.length, latest?.progress?.sequence, session.busy, session.load, stickBottom]);
 
   const onScroll = () => {
     const el = scroller.current;
     if (!el || !conversationId || session.load !== 'ready') return;
     const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    scrolls.current.set(conversationId, el.scrollTop);
+    if (nearBottom) scrollMemory.delete(conversationId);
+    else scrollMemory.set(conversationId, el.scrollTop);
     setStickBottom(nearBottom);
-    if (nearBottom) setShowJump(false);
-    else setShowJump(true);
+    setShowJump(!nearBottom);
   };
 
   const scrollToLatest = () => {
@@ -186,341 +240,450 @@ export default function AgentChat({ conversationId }: { conversationId?: string 
     setShowJump(false);
   };
 
-  const changeDrawer = (next: AgentDrawer) => {
-    setDrawer(next);
-    if (conversationId) drawers.current.set(conversationId, next);
-  };
+  // ------------------------------------------------------------ actions
 
-  const clearAttachments = (items: ComposerAttachment[]) => {
-    for (const item of items) {
-      if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
-    }
-    setAttachments([]);
+  const newConversation = useCallback(() => {
+    void session.createNew().catch((error: unknown) => session.setActionError(error instanceof Error ? error.message : 'Unable to create a conversation.'));
+  }, [session]);
+
+  const inspect = useCallback((executionId: string, tab: InspectorTab, taskId?: string) => {
+    setInspector({ open: true, tab, executionId: executionId === latest?.id ? '' : executionId });
+    setFocusTask(tab === 'checks' ? taskId ?? null : null);
+  }, [latest?.id]);
+
+  const openTab = useCallback((tab: InspectorTab) => {
+    setInspector((current) => ({ ...current, open: true, tab }));
+    if (tab !== 'checks') setFocusTask(null);
+  }, []);
+
+  const closeInspector = useCallback(() => setInspector((current) => ({ ...current, open: false })), []);
+
+  const selectBuild = useCallback((executionId: string) => {
+    setInspector((current) => ({ open: true, tab: current.open ? current.tab : 'checks', executionId: executionId === latest?.id ? '' : executionId }));
+    setFocusTask(null);
+  }, [latest?.id]);
+
+  const addChip = useCallback((chip: ContextChip) => {
+    setChips((current) => (current.some((item) => item.id === chip.id) ? current : [...current, chip].slice(-4)));
+    window.requestAnimationFrame(() => textarea.current?.focus());
+  }, []);
+
+  const hasRequest = Boolean(active && latestRequest(active));
+  const availability: ModeAvailability = {
+    build: null,
+    modify: hasRequest ? null : 'Available after the first request in this conversation.',
+    debug: executions.length ? null : 'Available after a build has run in this conversation.',
   };
+  const effectiveMode: AgentMode = availability[mode] ? 'build' : mode;
+
+  const canFix = useCallback((execution: ExecutionRecord) => fixable(active, retry, execution), [active, retry]);
+
+  /** Fixes in place from the failed build's stored revision; without one, falls back to a Debug request. */
+  const askFix = useCallback((execution: ExecutionRecord) => {
+    if (!active) return;
+    if (retry && fixable(active, retry, execution)) {
+      setStickBottom(true);
+      void session.fixBuild(retry.id, execution.id);
+      return;
+    }
+    const failure = failureView(execution);
+    if (!failure) return;
+    setMode('debug');
+    addChip(failureChip(failure, execution, buildNumber(active, execution.id)));
+  }, [active, addChip, retry, session]);
+
+  const retryBuild = useCallback(() => {
+    if (!retry) return;
+    setStickBottom(true);
+    void session.retryBuild(retry.id);
+  }, [retry, session]);
+
+  const stopBuild = useCallback(() => { void session.stop(); }, [session]);
+
+  const changeBase = effectiveMode === 'modify' && active ? modifyTarget(active) : null;
+  const composed = changeBase ? composeChange(draft, chips) : composeRequest(effectiveMode, draft, chips, active ? latestRequest(active) : '');
+  const canSendAnswers = waiting && !working && kind === 'ready';
+  const canAsk = !open && !working && kind !== 'loading' && kind !== 'error' && kind !== 'denied' && composed.trim().length >= 8
+    && (effectiveMode === 'build' || draft.trim().length > 0 || (effectiveMode === 'debug' && chips.length > 0));
 
   const submit = () => {
-    if (mode === 'deploy') {
-      session.setActionError('Deploy stays a separate confirmation. This conversation builds the product.');
-      return;
-    }
-    if (mode === 'secure') {
-      session.setActionError('Security review is a separate workflow. This conversation builds the product.');
-      return;
-    }
-    if (waiting && !session.busy) {
+    if (canSendAnswers) {
       setStickBottom(true);
       void session.sendAnswers();
       return;
     }
-    const text = draft.trim();
-    if (text.length < 8 || session.busy) return;
-    const pending = attachments;
-    const note = pending.length ? `\n\nAttached context (${pending.length}): ${pending.map((item) => item.file.name).join(', ')}` : '';
+    if (!canAsk) return;
+    const text = composed.trim();
+    const previousDraft = draft;
+    const previousChips = chips;
     setDraft('');
-    clearAttachments(pending);
+    setChips([]);
+    if (effectiveMode === 'debug') setMode('modify');
     setStickBottom(true);
-    void session.sendRequest(`${text}${note}`).catch((error: unknown) => {
-      if (!(error as { persisted?: boolean }).persisted) setDraft(text);
+    const sent = changeBase ? session.modifyBuild(changeBase.id, text) : session.sendRequest(text);
+    void sent.catch((error: unknown) => {
+      if ((error as { persisted?: boolean }).persisted) return;
+      setDraft(previousDraft);
+      setChips(previousChips);
     });
   };
 
-  const filesFor = (item: ExecutionRecord | null): CodeFile[] => {
-    if (!active || !item) return [];
-    const stored = active.files[item.id] ?? [];
-    if (stored.length) return stored;
-    const message = messages.find((entry) => entry.kind === 'files' && entry.refId === item.id);
-    return (message?.body || '').split('\n').filter(Boolean).map((path) => ({ path, contents: '' }));
-  };
-
-  const shownFiles = filesFor(shownExecution);
-  const file = shownFiles.find((item) => item.path === openFile) ?? shownFiles[0];
-  const latestRequest = [...messages].reverse().find((item) => item.kind === 'request')?.body || '';
-  const contextClarification = open || [...(active?.clarifications ?? [])].at(-1) || null;
-  const contextExecution = execution;
-  const contextError = status === 'blocked' || status === 'paused'
-    ? [...messages].reverse().find((item) => item.kind === 'error')?.body || session.actionError
-    : session.actionError;
-  const buildContext = toBuildContext({
-    request: latestRequest,
-    phase: status === 'writing' ? 'writing' : status === 'preparing' || waiting ? 'asking' : status === 'done' ? 'done' : 'idle',
-    busy: session.busy || status === 'writing' || status === 'preparing',
-    error: contextError,
-    interview: contextClarification ? { understanding: contextClarification.understanding, questions: contextClarification.questions } : null,
-    choices: contextClarification?.choices ?? {},
-    custom: contextClarification?.custom ?? {},
-    codebase: contextExecution ? {
-      note: contextExecution.note,
-      decisions: contextExecution.decisions,
-      diagnostics: { version: contextExecution.specVersion, buildSpecId: contextExecution.specId, plannerSummary: contextExecution.summary },
-      quality: qualityOf(contextExecution.quality),
-    } : null,
-  });
-
-  const copyShownFile = async () => {
-    if (!file?.contents) return;
+  const copyLink = async () => {
     try {
-      if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
-      await navigator.clipboard.writeText(file.contents);
-      setCopied(true);
-      setCopyError('');
+      await navigator.clipboard.writeText(window.location.href);
+      setLinkCopied(true);
+      window.setTimeout(() => setLinkCopied(false), 1600);
     } catch {
-      setCopied(false);
-      setCopyError('Copy failed. Select the code and copy it manually.');
+      session.setActionError('The link could not be copied. Copy it from the address bar.');
     }
   };
 
-  const working = session.busy || status === 'writing' || status === 'preparing';
-  const allowSendAnswers = waiting && !working && kind === 'ready';
-  const allowAsk = !open && !working && kind !== 'loading' && kind !== 'error' && kind !== 'denied' && draft.trim().length >= 8;
-  const spec = active ? activeSpec(active) : null;
+  // ------------------------------------------------------------ global keys
 
-  let drawerBody: ReactNode = null;
-  let drawerTitle = '';
-  if (session.load !== 'ready' || !active) {
-    drawerBody = null;
-  } else if (drawer === 'info') {
-    drawerTitle = 'Project info';
-    drawerBody = (
-      <div className="space-y-4 p-4 text-[13px]" style={{ color: aw.soft }}>
-        <div>
-          <p className="text-[11px] uppercase tracking-wide" style={{ color: aw.muted }}>Workspace</p>
-          <p className="mt-1 font-medium" style={{ color: aw.text }}>{projectName}</p>
-        </div>
-        <div>
-          <p className="text-[11px] uppercase tracking-wide" style={{ color: aw.muted }}>Status</p>
-          <p className="mt-1 capitalize" style={{ color: aw.text }}>{conversationStatusLabel(status) || 'New'}</p>
-        </div>
-        {spec ? (
-          <div className="space-y-2 border-t pt-3" style={{ borderColor: aw.border }}>
-            <p className="text-[11px] uppercase tracking-wide" style={{ color: aw.muted }}>Build identity</p>
-            <p className="break-all font-mono text-[11px]" style={{ color: aw.text }}>Spec {spec.specId.slice(0, 8)} · v{spec.version}</p>
-            {shownExecution ? <p className="break-all font-mono text-[11px]" style={{ color: aw.soft }}>Execution {shownExecution.id.slice(0, 8)}</p> : null}
-            {shownExecution?.previewId ? <p className="break-all font-mono text-[11px]" style={{ color: aw.soft }}>Preview {shownExecution.previewId.slice(0, 8)}</p> : null}
-            {active.specs.length > 1 ? (
-              <ul className="space-y-1">
-                {active.specs.map((item) => (
-                  <li key={`${item.specId}-${item.version}`} className="font-mono text-[11px]" style={{ color: aw.soft }}>v{item.version} · {item.specId.slice(0, 8)}</li>
-                ))}
-              </ul>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-    );
-  } else if (drawer === 'code') {
-    drawerTitle = 'Code';
-    drawerBody = shownFiles.length ? (
-      <div className="flex h-full min-h-0 flex-col" style={{ background: aw.codeBg, color: aw.codeText }}>
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <div className="flex shrink-0 items-center gap-1 border-b px-2 pt-2" style={{ borderColor: aw.deep, background: aw.codeBar }}>
-            <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto">
-              {shownFiles.map((item) => (
-                <button key={item.path} type="button" title={item.path} onClick={() => { setOpenFile(item.path); if (conversationId) fileMemory.current.set(conversationId, item.path); }} className={`max-w-[180px] shrink-0 truncate rounded-t-lg px-3 py-2 text-left font-mono text-[12px] ${awFocus}`} style={{ background: item.path === file?.path ? aw.codeBg : 'transparent', color: item.path === file?.path ? aw.codeText : aw.muted }}>{item.path.split('/').pop()}</button>
-              ))}
-            </div>
-            <button type="button" onClick={() => void copyShownFile()} disabled={!file?.contents} className={`mb-1 ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-[11px] font-medium disabled:opacity-40 ${awFocus}`} style={{ color: aw.codeText }}>
-              {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-              {copied ? 'Copied' : 'Copy'}
-            </button>
-          </div>
-          <p className="shrink-0 break-all border-b px-4 py-2 font-mono text-[11px] leading-5" style={{ borderColor: aw.deep, color: aw.muted }}>{file?.path || 'No file selected'}</p>
-          {copyError ? (
-            <div className="shrink-0 px-4 py-2">
-              <AgentNoticeCard tone="warning" title="Copy failed" body={copyError} />
-            </div>
-          ) : null}
-          <pre className="min-h-0 min-w-0 flex-1 overflow-auto p-5 font-mono text-[13px] leading-relaxed whitespace-pre" style={{ color: aw.codeText }}>{file?.contents || 'File contents are unavailable.'}</pre>
-        </div>
-      </div>
-    ) : (
-      <div className="flex h-full items-center justify-center p-8 text-center text-[13px]" style={{ color: aw.muted }}>Generated files appear here after DeplAI writes the codebase.</div>
-    );
-  } else if (drawer === 'preview') {
-    drawerTitle = 'Preview';
-    const previewDecision = shownExecution?.previewUrl
-      ? previewMountDecision({ previewUrl: shownExecution.previewUrl, executionId: shownExecution.id })
-      : null;
-    drawerBody = previewDecision?.mount ? (
-      <div className="flex h-full min-h-0 flex-col" style={{ background: aw.bg }}>
-        <div className="flex items-center gap-2 border-b px-3 py-2" style={{ borderColor: aw.deep, background: aw.codeBar }}>
-          <p className="min-w-0 flex-1 truncate font-mono text-[11px]" style={{ color: aw.codeText }}>{previewDecision.src}</p>
-          <a href={previewDecision.src} target="_blank" rel="noreferrer" className={`rounded-md p-1.5 hover:bg-white/10 ${awFocus}`} style={{ color: aw.codeText }} aria-label="Open preview">
-            <ExternalLink className="h-3.5 w-3.5" />
-          </a>
-        </div>
-        <PreviewFrame key={`${shownExecution?.id}:${shownExecution?.previewId || ''}`} title="Live project preview" src={previewDecision.src} className="min-h-0 w-full flex-1 border-0 bg-white" />
-      </div>
-    ) : shownExecution?.previewUrl ? (
-      <div className="flex h-full items-center justify-center p-8 text-center text-[13px]" style={{ color: aw.muted }}>{previewDecision?.reason || 'This preview is not the active execution.'}</div>
-    ) : (
-      <div className="flex h-full items-center justify-center p-8 text-center text-[13px]" style={{ color: aw.muted }}>Preview opens when a build delivers a URL.</div>
-    );
-  }
+  useEffect(() => {
+    if (kind !== 'empty') return;
+    const frame = window.requestAnimationFrame(() => textarea.current?.focus());
+    return () => window.cancelAnimationFrame(frame);
+  }, [kind, conversationId]);
 
-  const conversationItems = useMemo(() => {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setPaletteOpen((value) => !value);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointer = (event: PointerEvent) => {
+      if (event.target instanceof Node && !menuRef.current?.contains(event.target)) setMenuOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); setMenuOpen(false); }
+    };
+    window.addEventListener('pointerdown', onPointer);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onPointer);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [menuOpen]);
+
+  // ------------------------------------------------------------ sidebar and header data
+
+  const conversations = useMemo<SidebarConversation[]>(() => {
     const rows = [...session.conversations];
     if (active && !rows.some((item) => item.id === active.conversation.id)) rows.unshift(active.conversation);
     return rows
+      .map((item) => (active && item.id === active.conversation.id ? active.conversation : item))
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || right.id.localeCompare(left.id))
-      .map((item) => ({
-        id: item.id,
-        title: item.title,
-        when: whenLabel(item),
-        active: item.id === conversationId,
-      }));
+      .map((item) => {
+        const parsed = Date.parse(item.updatedAt);
+        return {
+          id: item.id,
+          title: item.title || 'New conversation',
+          status: conversationState(item.status),
+          when: Number.isFinite(parsed) ? formatSessionWhen(parsed) : 'Just now',
+          group: dayGroup(item.updatedAt),
+          active: item.id === conversationId,
+        };
+      });
   }, [active, conversationId, session.conversations]);
+
+  const builds = useMemo<SidebarBuild[]>(() => executions.map((item, index) => ({
+    id: item.id,
+    number: index + 1,
+    status: executionState(item),
+    when: new Date(item.createdAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }),
+    selected: inspector.open && item.id === shown?.id,
+  })), [executions, inspector.open, shown?.id]);
+
+  const headerStatus: StatusView = latest && status !== 'preparing' && status !== 'asking' && status !== 'idle' ? executionState(latest) : conversationState(status);
+  const stage = latest?.status === 'running' ? activeArea(latest) ?? presentation.eyebrow : latestFailure?.area ?? null;
+  const revision = revisionOf(shown, active);
+  const preview = shown ? previewView(shown, runtime.runtime, revision) : null;
+  const specVersion = shown?.specVersion ?? null;
+
+  const commands = useMemo<PaletteCommand[]>(() => {
+    const list: PaletteCommand[] = [
+      { id: 'new', label: 'New conversation', group: 'Actions', Icon: MessageSquarePlus, run: newConversation },
+    ];
+    if (active && executions.length) {
+      list.push(
+        { id: 'preview', label: 'Open preview', group: 'Actions', Icon: Eye, run: () => openTab('preview') },
+        { id: 'files', label: 'Open files', group: 'Actions', Icon: FileCode2, run: () => openTab('files') },
+        { id: 'logs', label: 'Open logs', group: 'Actions', Icon: ScrollText, run: () => openTab('logs') },
+        { id: 'checks', label: 'Open checks', group: 'Actions', Icon: ListChecks, run: () => openTab('checks') },
+      );
+    }
+    if (retry) list.push({ id: 'retry', label: 'Retry build', group: 'Actions', hint: 'Same conversation', Icon: RotateCcw, run: retryBuild });
+    if (working && conversationId) list.push({ id: 'stop', label: 'Stop build', group: 'Actions', Icon: Square, run: stopBuild });
+    list.push({ id: 'deploy', label: 'Go to deployment', group: 'Actions', hint: 'Separate confirmation', Icon: Rocket, run: () => router.push(deployHref) });
+    executions.forEach((item, index) => {
+      list.push({ id: `build:${item.id}`, label: `Build ${index + 1}`, group: 'Builds in this conversation', hint: executionState(item).label, Icon: ListChecks, run: () => selectBuild(item.id) });
+    });
+    for (const item of conversations.filter((row) => !row.active).slice(0, 30)) {
+      list.push({ id: `conversation:${item.id}`, label: item.title, group: 'Conversations', hint: item.status.label, Icon: Command, run: () => router.push(`/dashboard/agents/${item.id}`) });
+    }
+    return list;
+  }, [active, conversationId, conversations, deployHref, executions, newConversation, openTab, retry, retryBuild, router, selectBuild, stopBuild, working]);
+
+  // ------------------------------------------------------------ render
+
+  const header = (
+    <>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[10px] font-bold uppercase leading-tight tracking-[0.15em]" style={{ color: aw.faint }}>DeplAI Agent · {projectName}</p>
+        <h1 className="mt-0.5 truncate text-[15px] font-semibold leading-tight" style={{ fontFamily: awSerif, color: aw.text }}>
+          {active?.conversation.title || (kind === 'empty' ? 'New conversation' : kind === 'loading' ? 'Loading…' : 'Conversation')}
+        </h1>
+      </div>
+      {active ? (
+        <div className="flex min-w-0 items-center gap-1.5">
+          <StatusBadge kind={headerStatus.kind} label={stage ? `${headerStatus.label} · ${stage}` : headerStatus.label} compact />
+          {latest ? <span className="hidden text-[11.5px] md:inline" style={{ color: aw.muted }}>Build {buildNumber(active, (shown ?? latest).id)}{specVersion ? ` · spec v${specVersion}` : ''}</span> : null}
+          {revision ? <span className="hidden font-mono text-[11px] xl:inline" style={{ color: aw.muted }} title={`Revision ${revision}`}>rev {revision.slice(0, 7)}</span> : null}
+          {preview && shown && (shown.previewUrl || runtime.runtime) ? (
+            <button type="button" onClick={() => openTab('preview')} className={`hidden rounded-full lg:inline-flex ${awFocus}`} aria-label={`Preview: ${preview.label}`}>
+              <StatusBadge kind={preview.kind} label={`Preview · ${preview.label}`} compact />
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      <div className="flex shrink-0 items-center gap-1">
+        {working && conversationId ? (
+          <button type="button" onClick={stopBuild} className={`hidden h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium sm:inline-flex ${awFocus}`} style={{ borderColor: aw.borderStrong, color: aw.ink, background: aw.surface }}>
+            <Square className="h-3 w-3 fill-current" aria-hidden /> Stop
+          </button>
+        ) : retry ? (
+          <button type="button" onClick={retryBuild} disabled={session.busy} className={`hidden h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-semibold text-white hover:bg-[#1F3128] disabled:opacity-50 sm:inline-flex ${awFocus}`} style={{ background: aw.accent }}>
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden /> Retry build
+          </button>
+        ) : null}
+        {active && kind === 'ready' ? (
+          <button type="button" onClick={() => (inspector.open ? closeInspector() : openTab(inspector.tab))} aria-pressed={inspector.open} aria-label={inspector.open ? 'Close inspector' : 'Open inspector'} title={inspector.open ? 'Close inspector' : 'Open inspector'} className={`inline-flex h-8 w-8 items-center justify-center rounded-lg hover:bg-black/[0.04] ${awFocus}`} style={{ color: inspector.open ? aw.ink : aw.soft, background: inspector.open ? aw.active : undefined }}>
+            {inspector.open ? <PanelRightClose className="h-4 w-4" aria-hidden /> : <PanelRight className="h-4 w-4" aria-hidden />}
+          </button>
+        ) : null}
+        <div ref={menuRef} className="relative">
+          <button type="button" onClick={() => setMenuOpen((value) => !value)} className={`inline-flex h-8 w-8 items-center justify-center rounded-lg hover:bg-black/[0.04] ${awFocus}`} style={{ color: aw.soft }} aria-label="More actions" aria-haspopup="menu" aria-expanded={menuOpen}>
+            <MoreHorizontal className="h-4 w-4" aria-hidden />
+          </button>
+          {menuOpen ? (
+            <div role="menu" className="absolute right-0 top-full z-40 mt-1 w-60 overflow-hidden rounded-xl border py-1" style={{ borderColor: aw.border, background: aw.raised, boxShadow: aw.shadow }}>
+              {working && conversationId ? <MenuItem Icon={Square} label="Stop build" onClick={() => { setMenuOpen(false); stopBuild(); }} className="sm:hidden" /> : null}
+              {retry ? <MenuItem Icon={RotateCcw} label="Retry build" onClick={() => { setMenuOpen(false); retryBuild(); }} className="sm:hidden" /> : null}
+              <MenuItem Icon={Command} label="Command launcher" hint="Ctrl K" onClick={() => { setMenuOpen(false); setPaletteOpen(true); }} />
+              <MenuItem Icon={MessageSquarePlus} label="New conversation" onClick={() => { setMenuOpen(false); newConversation(); }} />
+              {conversationId ? <MenuItem Icon={Link2} label={linkCopied ? 'Link copied' : 'Copy link to this view'} onClick={() => { void copyLink(); }} /> : null}
+              <MenuItem Icon={Rocket} label="Go to deployment" hint="Separate step" onClick={() => { setMenuOpen(false); router.push(deployHref); }} />
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </>
+  );
+
+  const lastExecutionItem = [...items].reverse().find((item) => item.type === 'execution');
+  const persistedErrors = new Set(active?.messages.filter((item) => item.kind === 'error').map((item) => item.body) ?? []);
+  const showActionError = session.actionError && !persistedErrors.has(session.actionError) && session.actionError !== latestFailure?.message;
+  const placeholder = waiting
+    ? 'Answer the questions above, then press send…'
+    : working
+      ? presentation.composerPlaceholder
+      : effectiveMode === 'modify'
+        ? changeBase && active
+          ? `Describe the change. DeplAI edits build ${buildNumber(active, changeBase.id)} and checks the preview again…`
+          : 'Describe the change. DeplAI rebuilds with it applied…'
+        : effectiveMode === 'debug'
+          ? 'Add anything DeplAI should know about the failure (optional)…'
+          : 'Describe the product you want to build…';
 
   return (
     <AgentWorkspaceShell
-      projectName={projectName}
-      projectId={projectId}
-      drawer={session.load === 'ready' ? drawer : null}
-      onDrawer={changeDrawer}
-      drawerTitle={drawerTitle}
-      drawerBody={drawerBody}
-      onNewChat={() => { void session.createNew().catch((error: unknown) => session.setActionError(error instanceof Error ? error.message : 'Unable to create a conversation.')); }}
-      onOpenConversation={(id) => {
-        if (id !== conversationId) router.push(`/dashboard/agents/${id}`);
-      }}
+      planName={planName}
+      conversations={conversations}
+      loadingConversations={session.load === 'boot' || (session.load === 'loading' && !session.conversations.length)}
+      builds={builds}
+      onSelectBuild={selectBuild}
+      onNewChat={newConversation}
+      onOpenConversation={(id) => { if (id !== conversationId) router.push(`/dashboard/agents/${id}`); }}
       onDeleteConversation={(id) => session.deleteConversation(id)}
-      conversations={conversationItems}
       userName={userName}
       userEmail={userEmail}
-      userWorkspace={projectName}
+      header={header}
+      inspectorOpen={Boolean(inspector.open && active && kind === 'ready')}
+      onCloseInspector={closeInspector}
+      inspector={active ? (
+        <WorkspaceInspector
+          workspace={active}
+          execution={shown}
+          executions={executions}
+          onSelectExecution={selectBuild}
+          tab={inspector.tab}
+          onTab={openTab}
+          focusTask={focusTask}
+          onFocusTask={setFocusTask}
+          runtime={runtime}
+          canFix={canFix}
+          onFix={askFix}
+          busy={session.busy || working}
+          onAttach={(chip) => { addChip(chip); if (effectiveMode === 'build' && hasRequest) setMode('modify'); }}
+          onClose={closeInspector}
+        />
+      ) : null}
       composer={
         <AgentComposer
           value={draft}
           onChange={setDraft}
           onSubmit={submit}
-          onStop={() => { void session.stop(); }}
-          disabled={working || kind === 'loading' || kind === 'error' || kind === 'denied'}
-          inputDisabled={working || waiting || kind === 'loading' || kind === 'error' || kind === 'denied'}
-          canSendOverride={allowSendAnswers || allowAsk}
+          onStop={conversationId ? stopBuild : undefined}
           working={working}
-          mode={mode}
+          inputDisabled={working || waiting || kind === 'loading' || kind === 'error' || kind === 'denied'}
+          canSend={canSendAnswers || canAsk}
+          sendLabel={canSendAnswers ? 'Send answers' : effectiveMode === 'modify' ? 'Apply change' : effectiveMode === 'debug' ? 'Fix' : 'Build'}
+          mode={effectiveMode}
           onModeChange={setMode}
-          attachments={attachments}
-          onAttachmentsChange={setAttachments}
-          placeholder={presentation.composerPlaceholder}
+          availability={availability}
+          chips={chips}
+          onRemoveChip={(id) => setChips((current) => current.filter((item) => item.id !== id))}
+          placeholder={placeholder}
+          textareaRef={textarea}
         />
       }
     >
       <div className="relative flex h-full min-h-0 flex-col">
         <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-[1000px] px-6 pb-8 pt-6 md:px-10 md:pt-10">
+          <div className="mx-auto w-full max-w-[820px] px-4 pb-8 pt-6 sm:px-8 md:pt-8">
             {kind === 'loading' ? <ConversationSkeleton /> : null}
             {kind === 'error' ? (
-              <div className="max-w-[480px] pt-8">
-                <h1 className="text-[28px] font-medium" style={{ fontFamily: awSerif, color: aw.ink }}>Unable to load conversation</h1>
+              <div className="max-w-[480px] pt-8" role="alert">
+                <h2 className="text-[26px] font-medium" style={{ fontFamily: awSerif, color: aw.ink }}>Unable to load conversation</h2>
                 <p className="mt-3 text-[14px]" style={{ color: aw.soft }}>{session.hydrationError || 'The conversation could not be loaded.'}</p>
-                <button type="button" onClick={session.retry} className={`mt-5 rounded-lg px-3 py-2 text-[12px] font-semibold ${awFocus}`} style={{ background: aw.accent, color: aw.accentInk }}>Retry</button>
+                <button type="button" onClick={session.reload} className={`mt-5 rounded-lg px-3 py-2 text-[12px] font-semibold ${awFocus}`} style={{ background: aw.accent, color: aw.accentInk }}>Try again</button>
               </div>
             ) : null}
             {kind === 'denied' ? (
-              <div className="max-w-[480px] pt-8">
-                <h1 className="text-[28px] font-medium" style={{ fontFamily: awSerif, color: aw.ink }}>Access denied</h1>
+              <div className="max-w-[480px] pt-8" role="alert">
+                <h2 className="text-[26px] font-medium" style={{ fontFamily: awSerif, color: aw.ink }}>Access denied</h2>
                 <p className="mt-3 text-[14px]" style={{ color: aw.soft }}>You do not have access to this conversation.</p>
               </div>
             ) : null}
             {kind === 'empty' ? (
-              <div className="max-w-[640px] pt-2 md:pt-4">
+              <div className="max-w-[620px] pt-2 md:pt-6">
                 <p className="text-[11px] font-bold uppercase tracking-[0.2em]" style={{ color: aw.eyebrow }}>DeplAI Agent</p>
-                <h1 className="mt-4 max-w-[12em] text-[34px] font-medium leading-[1.05] tracking-tight md:text-[44px]" style={{ fontFamily: awSerif, color: aw.ink }}>Describe the product you want to build.</h1>
-                <p className="mt-4 max-w-[480px] text-[14px] leading-relaxed" style={{ color: '#717A75' }}>DeplAI asks a few questions, writes the codebase for that product, and opens a preview only after the checks pass.</p>
+                <h2 className="mt-4 max-w-[13em] text-[32px] font-medium leading-[1.06] tracking-tight md:text-[42px]" style={{ fontFamily: awSerif, color: aw.ink }}>Describe the product you want to build.</h2>
+                <p className="mt-4 max-w-[500px] text-[14px] leading-relaxed" style={{ color: aw.soft }}>DeplAI asks what it needs to know, plans the architecture, builds the database, backend, and interface, verifies each part, and opens a preview only after the checks pass.</p>
               </div>
             ) : null}
             {kind === 'ready' && active ? (
-              <>
-                <div className="mb-14 grid grid-cols-1 items-start gap-8 lg:grid-cols-[minmax(0,1fr)_280px] lg:gap-14">
-                  <div className="order-last lg:order-first">
-                    <p className="text-[11px] font-bold uppercase tracking-[0.2em]" style={{ color: aw.eyebrow }}>DeplAI Agent</p>
-                    <h1 className="mt-4 text-[32px] font-medium leading-[1.08] tracking-tight md:text-[42px]" style={{ fontFamily: awSerif, color: aw.ink }}>{active.conversation.title}</h1>
-                    <p className="mt-4 max-w-[480px] text-[14px] leading-relaxed" style={{ color: '#717A75' }}>{presentation.headline}</p>
-                  </div>
-                  {buildContext ? (
-                    <div className="order-first lg:sticky lg:top-4 lg:order-last lg:self-start">
-                      <BuildContextCard model={buildContext} onOpen={() => setNotesOpen(true)} />
+              <div className="flex flex-col gap-8">
+                {items.map((item) => {
+                  if (item.type === 'request') return <RequestBubble key={item.id} message={item.message} initials={userInitials} expanded={Boolean(expanded[item.id])} onToggle={() => setExpanded((current) => ({ ...current, [item.id]: !current[item.id] }))} />;
+                  if (item.type === 'questions') {
+                    const clarification = active.clarifications.find((entry) => entry.id === item.clarificationId);
+                    if (!clarification) return null;
+                    const editable = waiting && clarification.id === open?.id;
+                    return <QuestionRound key={item.id} clarification={clarification} waiting={editable} editable={editable} onChange={session.updateAnswers} />;
+                  }
+                  if (item.type === 'execution') {
+                    const execution = item.executionId ? executions.find((entry) => entry.id === item.executionId) ?? null : null;
+                    const isLatest = item === lastExecutionItem;
+                    return (
+                      <ExecutionBlock
+                        key={item.id}
+                        workspace={active}
+                        execution={execution}
+                        number={execution ? buildNumber(active, execution.id) : 0}
+                        retry={item.retry}
+                        fix={Boolean(item.fix)}
+                        modify={Boolean(item.modify)}
+                        errors={item.errors}
+                        latest={isLatest}
+                        presentation={isLatest && execution?.status === 'running' ? presentation : null}
+                        canRetry={Boolean(retry)}
+                        busy={session.busy}
+                        onInspect={inspect}
+                        onRetry={retryBuild}
+                        onStop={stopBuild}
+                        onAskFix={askFix}
+                        canFix={execution ? canFix(execution) : false}
+                      />
+                    );
+                  }
+                  if (item.type === 'error') {
+                    const text = item.message.body || 'The request stopped.';
+                    return <AgentTurn key={item.id}><AgentNoticeCard tone="error" title={/paused/i.test(text) ? 'Paused' : /stopped/i.test(text) ? 'Stopped' : 'Request not completed'} body={text.split('\n')[0].slice(0, 280)} detail={text.includes('\n') ? text : undefined} /></AgentTurn>;
+                  }
+                  if (item.type === 'notice') {
+                    const text = item.message.body || 'Notice';
+                    return <AgentTurn key={item.id}><AgentNoticeCard tone="info" title="Notice" body={text.split('\n')[0].slice(0, 280)} detail={text.includes('\n') ? text : undefined} /></AgentTurn>;
+                  }
+                  return null;
+                })}
+                {session.pending && !active.messages.some((item) => (item.kind === 'request' || item.kind === 'change') && item.body === session.pending) ? (
+                  <UserBubble initials={userInitials}><p className="whitespace-pre-wrap break-words">{session.pending}</p></UserBubble>
+                ) : null}
+                {status === 'preparing' ? (
+                  <AgentTurn>
+                    <div className="space-y-2" role="status" aria-label="Understanding the request">
+                      <p className="text-[13px] font-semibold" style={{ color: aw.ink }}>Understanding the request</p>
+                      <Skeleton className="h-2.5 w-3/4" />
+                      <Skeleton className="h-2.5 w-1/2" />
                     </div>
-                  ) : null}
-                </div>
-                <div className="flex max-w-[700px] flex-col gap-10">
-                  {rows.map((row) => {
-                    if (row.type === 'request') {
-                      const message = messages.find((item) => item.id === row.id);
-                      const text = message?.body || '';
-                      const long = text.length > 280;
-                      return (
-                        <UserBubble key={row.id} initials={userInitials}>
-                          <p className={`whitespace-pre-wrap break-words ${long && !expanded[row.id] ? 'max-h-32 overflow-hidden' : ''}`}>{text}</p>
-                          {long ? <button type="button" className={`mt-2 text-[12px] ${awFocus}`} style={{ color: aw.muted }} onClick={() => setExpanded((current) => ({ ...current, [row.id]: !current[row.id] }))}>{expanded[row.id] ? 'Show less' : 'Show more'}</button> : null}
-                        </UserBubble>
-                      );
-                    }
-                    if (row.type === 'questions') {
-                      const clarification = active.clarifications.find((item) => item.id === row.refId);
-                      if (!clarification) return null;
-                      return <QuestionRound key={row.id} clarification={clarification} waiting={waiting && clarification.id === open?.id} editable={waiting && clarification.id === open?.id} onChange={session.updateAnswers} />;
-                    }
-                    if (row.type === 'files') {
-                      const item = active.executions.find((entry) => entry.id === row.refId);
-                      if (!item) return null;
-                      return (
-                        <FileRound
-                          key={row.id}
-                          execution={item}
-                          files={filesFor(item)}
-                          expanded={Boolean(filesOpen[item.id])}
-                          onToggle={() => setFilesOpen((current) => ({ ...current, [item.id]: !current[item.id] }))}
-                          onOpen={(path) => {
-                            setSelectedExecution(item.id);
-                            executionMemory.current.set(active.conversation.id, item.id);
-                            setOpenFile(path);
-                            fileMemory.current.set(active.conversation.id, path);
-                            changeDrawer('code');
-                          }}
-                          onPreview={() => {
-                            setSelectedExecution(item.id);
-                            executionMemory.current.set(active.conversation.id, item.id);
-                            changeDrawer('preview');
-                          }}
-                          onCode={() => {
-                            setSelectedExecution(item.id);
-                            executionMemory.current.set(active.conversation.id, item.id);
-                            changeDrawer('code');
-                          }}
-                          onNew={() => { void session.createNew().catch((error: unknown) => session.setActionError(error instanceof Error ? error.message : 'Unable to create a conversation.')); }}
-                        />
-                      );
-                    }
-                    if (row.type === 'error') {
-                      const message = messages.find((item) => item.id === row.id);
-                      const text = message?.body || 'The build stopped.';
-                      return <AgentErrorCard key={row.id} title={/paused/i.test(text) ? 'Build paused' : /stopped/i.test(text) ? 'Stopped' : 'Blocked'} body={text.split('\n')[0].slice(0, 280)} detail={text.includes('\n') ? text : undefined} />;
-                    }
-                    if (row.type === 'notice') {
-                      const message = messages.find((item) => item.id === row.id);
-                      const text = message?.body || 'Notice';
-                      return <AgentNoticeCard key={row.id} tone="info" title="Notice" body={text.split('\n')[0].slice(0, 280)} detail={text.includes('\n') ? text : undefined} />;
-                    }
-                    const message = messages.find((item) => item.id === row.id);
-                    if (!message?.body) return null;
-                    return <AgentNoticeCard key={row.id} tone="info" title="DeplAI" body={message.body.split('\n')[0].slice(0, 280)} detail={message.body.includes('\n') ? message.body : undefined} />;
-                  })}
-                  {session.pending && !messages.some((item) => item.kind === 'request' && item.body === session.pending) ? (
-                    <UserBubble initials={userInitials}><p className="whitespace-pre-wrap break-words">{session.pending}</p></UserBubble>
-                  ) : null}
-                  {presentation.showBlock ? <BuildProgress presentation={presentation} /> : null}
-                  {session.actionError && !messages.some((item) => item.kind === 'error' && item.body === session.actionError) ? <AgentErrorCard title="Needs attention" body={session.actionError.slice(0, 280)} /> : null}
-                  <div ref={bottom} />
-                </div>
-              </>
+                  </AgentTurn>
+                ) : null}
+                {showActionError ? <AgentTurn><AgentNoticeCard tone="error" title="Needs attention" body={session.actionError.slice(0, 280)} /></AgentTurn> : null}
+              </div>
             ) : null}
           </div>
         </div>
         {showJump && kind === 'ready' ? <JumpToLatest onClick={scrollToLatest} /> : null}
-        {notesOpen && buildContext ? <BuildContextDialog model={buildContext} onClose={() => setNotesOpen(false)} /> : null}
       </div>
+      {paletteOpen ? <CommandPalette commands={commands} onClose={() => setPaletteOpen(false)} /> : null}
     </AgentWorkspaceShell>
+  );
+}
+
+/** Mirrors the server's fixOf rules: a failed or blocked build of the current accepted spec, with a stored revision. */
+function fixable(workspace: ConversationWorkspace | null, retry: ClarificationRecord | null, execution: ExecutionRecord) {
+  if (!workspace || !retry) return false;
+  if (execution.status !== 'failed' && execution.status !== 'blocked') return false;
+  return execution.clarificationId === retry.id && workspace.revisions?.[execution.id]?.source === 'revision';
+}
+
+function MenuItem({ Icon, label, hint, onClick, className = '' }: { Icon: typeof Command; label: string; hint?: string; onClick: () => void; className?: string }) {
+  return (
+    <button type="button" role="menuitem" onClick={onClick} className={`flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] hover:bg-black/[0.03] ${awFocus} ${className}`} style={{ color: aw.text }}>
+      <Icon className="h-3.5 w-3.5 shrink-0" style={{ color: aw.soft }} aria-hidden />
+      <span className="min-w-0 flex-1">{label}</span>
+      {hint ? <span className="text-[11px]" style={{ color: aw.muted }}>{hint}</span> : null}
+    </button>
+  );
+}
+
+function RequestBubble({ message, initials, expanded, onToggle }: { message: MessageRecord; initials: string; expanded: boolean; onToggle: () => void }) {
+  const body = message.body;
+  const marker = body.includes(MODIFY_MARK) ? MODIFY_MARK : body.includes(DEBUG_MARK) ? DEBUG_MARK : null;
+  const original = marker ? body.slice(0, body.indexOf(marker)) : '';
+  const change = marker ? body.slice(body.indexOf(marker) + 2) : body;
+  const long = change.length > 320;
+  return (
+    <UserBubble initials={initials}>
+      {marker || message.kind === 'change' ? <p className="mb-1 text-[10px] font-bold uppercase tracking-[0.12em]" style={{ color: aw.eyebrow }}>{message.kind === 'change' ? 'Change' : marker === MODIFY_MARK ? 'Modify' : 'Debug'}</p> : null}
+      <p className={`whitespace-pre-wrap break-words ${long && !expanded ? 'max-h-32 overflow-hidden' : ''}`}>{change}</p>
+      {long ? <button type="button" className={`mt-2 text-[12px] ${awFocus}`} style={{ color: aw.muted }} onClick={onToggle}>{expanded ? 'Show less' : 'Show more'}</button> : null}
+      {original ? (
+        <details className="mt-2">
+          <summary className={`cursor-pointer text-[11px] ${awFocus}`} style={{ color: aw.muted }}>Includes the original request</summary>
+          <p className="mt-1 whitespace-pre-wrap break-words text-[12px]" style={{ color: aw.muted }}>{original}</p>
+        </details>
+      ) : null}
+    </UserBubble>
   );
 }
 
@@ -529,101 +692,51 @@ function QuestionRound({ clarification, waiting, editable, onChange }: { clarifi
     <AgentTurn>
       <p className="text-[10px] font-bold uppercase tracking-[0.16em]" style={{ color: aw.muted }}>Understanding</p>
       <p className="mt-2 max-w-[68ch] text-[13px] leading-relaxed" style={{ color: aw.soft }}>{clarification.understanding}</p>
-      {waiting && clarification.questions.length > 0 ? <p className="mt-3 text-[12px]" style={{ color: aw.muted }}>Waiting for answers. Send when these are right.</p> : null}
-      <div className="mt-6 space-y-6">
-        {clarification.questions.map((question, index) => (
-          <div key={question.id} className="space-y-2">
-            <AgentQuestionCard
-              index={index}
-              title={question.prompt}
-              disabled={!editable || Boolean(clarification.custom[question.id]?.trim())}
-              selectedId={clarification.custom[question.id]?.trim() ? undefined : clarification.choices[question.id]}
-              options={question.options.map((option) => ({ id: option.id, label: option.label, detail: option.detail, recommended: option.id === question.recommendationId }))}
-              onSelect={(id) => onChange({ ...clarification.choices, [question.id]: id }, { ...clarification.custom, [question.id]: '' })}
-            />
-            <input
-              value={clarification.custom[question.id] ?? ''}
-              onChange={(event) => onChange({ ...clarification.choices, [question.id]: '' }, { ...clarification.custom, [question.id]: event.target.value })}
-              disabled={!editable}
-              placeholder="Or type your own answer"
-              aria-label={`Your own answer for ${question.prompt}`}
-              className={`w-full rounded-xl border px-3 py-2.5 text-[13px] outline-none placeholder:text-[#A3A8A5] disabled:opacity-50 ${awFocus}`}
-              style={{ borderColor: aw.border, background: aw.raised, color: aw.text }}
-            />
-          </div>
-        ))}
-      </div>
-    </AgentTurn>
-  );
-}
-
-function FileRound({ execution, files, expanded, onToggle, onOpen, onPreview, onCode, onNew }: {
-  execution: ExecutionRecord;
-  files: CodeFile[];
-  expanded: boolean;
-  onToggle: () => void;
-  onOpen: (path: string) => void;
-  onPreview: () => void;
-  onCode: () => void;
-  onNew: () => void;
-}) {
-  const ready = execution.status === 'ready' && Boolean(execution.previewUrl);
-  const visible = expanded ? files : files.slice(0, 8);
-  return (
-    <AgentTurn>
-      <p className="max-w-[68ch]">{execution.note}</p>
-      <div className="mt-4 space-y-2">
-        {visible.map((item) => (
-          <button key={item.path} type="button" className={`block w-full text-left ${awFocus}`} onClick={() => onOpen(item.path)}>
-            <FileActivity verb="Created" path={item.path} lines={item.contents ? item.contents.split('\n').length : 0} />
-          </button>
-        ))}
-        {files.length > 8 ? (
-          <button type="button" className={`text-[12px] font-medium ${awFocus}`} style={{ color: aw.muted }} onClick={onToggle}>{expanded ? 'Show fewer files' : `Show ${files.length - 8} more files`}</button>
-        ) : null}
-        {ready ? (
-          <AgentCompletion
-            title="Ready to review"
-            points={['Intent matches the request', 'Requirements are covered', 'Visual structure was reviewed', 'Preview belongs to this build', 'Runtime structure was checked', 'Deploy stays a separate confirmation']}
-            actions={
-              <>
-                <button type="button" onClick={onPreview} className={`rounded-lg px-3 py-2 text-[12px] font-semibold ${awFocus}`} style={{ background: aw.accent, color: aw.accentInk }}>Preview</button>
-                <button type="button" onClick={onCode} className={`rounded-lg border px-3 py-2 text-[12px] font-medium ${awFocus}`} style={{ borderColor: aw.border, color: aw.soft, background: aw.raised }}>View changes</button>
-                <button type="button" onClick={onNew} className={`rounded-lg border px-3 py-2 text-[12px] font-medium ${awFocus}`} style={{ borderColor: aw.border, color: aw.soft, background: aw.raised }}>New conversation</button>
-              </>
-            }
-          />
-        ) : (
-          <AgentWarningCard
-            title={execution.status === 'ready' ? 'Not ready to review' : 'Build recorded'}
-            body={execution.status === 'ready' ? 'Files were returned, but the quality checks for this build have not all passed.' : 'This build did not reach a reviewable preview.'}
-            actions={<button type="button" onClick={onCode} className={`rounded-lg border px-3 py-2 text-[12px] font-medium ${awFocus}`} style={{ borderColor: aw.border, color: aw.soft, background: aw.raised }}>View changes</button>}
-          />
-        )}
-      </div>
+      {waiting && clarification.questions.length > 0 ? <p className="mt-3 text-[12px]" style={{ color: aw.muted }}>Waiting for your answers. Send when these are right.</p> : null}
+      {clarification.questions.length ? (
+        <div className="mt-6 space-y-6">
+          {clarification.questions.map((question, index) => (
+            <div key={question.id} className="space-y-2">
+              <AgentQuestionCard
+                index={index}
+                title={question.prompt}
+                disabled={!editable || Boolean(clarification.custom[question.id]?.trim())}
+                selectedId={clarification.custom[question.id]?.trim() ? undefined : clarification.choices[question.id]}
+                options={question.options.map((option) => ({ id: option.id, label: option.label, detail: option.detail, recommended: option.id === question.recommendationId }))}
+                onSelect={(id) => onChange({ ...clarification.choices, [question.id]: id }, { ...clarification.custom, [question.id]: '' })}
+              />
+              <input
+                value={clarification.custom[question.id] ?? ''}
+                onChange={(event) => onChange({ ...clarification.choices, [question.id]: '' }, { ...clarification.custom, [question.id]: event.target.value })}
+                disabled={!editable}
+                placeholder="Or type your own answer"
+                aria-label={`Your own answer for ${question.prompt}`}
+                className={`w-full rounded-xl border px-3 py-2.5 text-[13px] outline-none placeholder:text-[#A3A8A5] disabled:opacity-50 ${awFocus}`}
+                style={{ borderColor: aw.border, background: aw.raised, color: aw.text }}
+              />
+            </div>
+          ))}
+        </div>
+      ) : null}
     </AgentTurn>
   );
 }
 
 function ConversationSkeleton() {
   return (
-    <div role="status" aria-label="Loading conversation" className="max-w-[640px] space-y-4 pt-6">
-      <div className="h-3 w-24 rounded" style={{ background: aw.border }} />
-      <div className="h-10 w-4/5 rounded" style={{ background: aw.border }} />
-      <div className="h-24 rounded-2xl" style={{ background: aw.surface }} />
-      <div className="h-40 rounded-2xl" style={{ background: aw.surface }} />
+    <div role="status" aria-label="Loading conversation" className="max-w-[640px] space-y-5 pt-4">
+      <div className="flex gap-4">
+        <Skeleton className="h-8 w-8 rounded-full" />
+        <div className="flex-1 space-y-2 pt-1"><Skeleton className="h-2.5 w-16" /><Skeleton className="h-3 w-4/5" /></div>
+      </div>
+      <div className="flex gap-4">
+        <Skeleton className="h-8 w-8 rounded-full" />
+        <div className="flex-1 space-y-2 pt-1"><Skeleton className="h-2.5 w-16" /><Skeleton className="h-28 w-full rounded-2xl" /></div>
+      </div>
+      <div className="flex gap-4">
+        <Skeleton className="h-8 w-8 rounded-full" />
+        <div className="flex-1 space-y-2 pt-1"><Skeleton className="h-2.5 w-16" /><Skeleton className="h-44 w-full rounded-2xl" /></div>
+      </div>
     </div>
   );
-}
-
-function whenLabel(item: ConversationRecord) {
-  const parsed = Date.parse(item.updatedAt);
-  const when = Number.isFinite(parsed) ? formatSessionWhen(parsed) : 'Just now';
-  const label = conversationStatusLabel(item.status);
-  return label ? `${when} · ${label}` : when;
-}
-
-function qualityOf(value: Record<string, boolean> | null): BuildContextQuality | undefined {
-  if (!value) return undefined;
-  return value as BuildContextQuality;
 }

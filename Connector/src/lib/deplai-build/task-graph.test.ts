@@ -18,12 +18,12 @@ test('brochure, CRUD, async, and AI graphs keep only the needed specialists', ()
   assert.ok(browser.title && browser.objective && browser.verification_commands.length && browser.rollback_boundary);
 
   const crud = buildTaskGraph(draftProduct('Ordinary CRUD SaaS for customer records and team invites.'), design('Ordinary CRUD SaaS for customer records and team invites.').architecture);
-  for (const role of ['product-analyst', 'system-architect', 'ux-director', 'frontend-engineer', 'database-architect', 'backend-engineer', 'auth-rbac-engineer', 'test-engineer', 'independent-verifier']) assert.ok(crud.roles.includes(role));
+  for (const role of ['product-analyst', 'system-architect', 'ux-director', 'frontend-engineer', 'database-architect', 'backend-engineer', 'auth-rbac-engineer', 'test-engineer', 'independent-verifier'] as const) assert.ok(crud.roles.includes(role));
   assert.equal(crud.roles.includes('queue-worker-engineer'), false);
   assert.ok(crud.tasks.find(task => task.id === 'task-backend')?.dependencies.includes('task-database'));
 
   const reports = buildTaskGraph(draftProduct('Users generate a large CSV report in the background and download it later.'), design('Users generate a large CSV report in the background and download it later.').architecture);
-  for (const role of ['storage-engineer', 'queue-worker-engineer', 'runtime-engineer']) assert.ok(reports.roles.includes(role));
+  for (const role of ['storage-engineer', 'queue-worker-engineer', 'runtime-engineer'] as const) assert.ok(reports.roles.includes(role));
   assert.ok(reports.tasks.find(task => task.id === 'task-runtime')?.runtime_changes.includes('.deplai/runtime.yaml'));
   assert.equal(reports.roles.includes('ai-systems-engineer'), false);
 

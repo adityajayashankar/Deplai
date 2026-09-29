@@ -48,6 +48,10 @@ test('compiled OpenAPI accepts the generated service shape without a fixture han
   const live = [
     { path: '/health', method: 'get' },
     { path: '/login', method: 'post' },
+    { path: '/auth/login', method: 'post' },
+    { path: '/auth/logout', method: 'post' },
+    { path: '/auth/me', method: 'get' },
+    { path: '/users', method: 'get' },
     { path: '/projects', method: 'get' },
     { path: '/projects', method: 'post' },
     { path: '/tasks', method: 'get' },

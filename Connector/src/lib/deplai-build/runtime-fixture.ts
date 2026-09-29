@@ -31,6 +31,19 @@ export async function readFixtureFiles(root = FIXTURE_ROOT): Promise<Record<stri
   return files;
 }
 
+async function freshSession(browser: Browser, origin: string, project: string, task: string): Promise<void> {
+  const fresh = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+  try {
+    const next = await fresh.newPage();
+    await next.goto(origin, { waitUntil: 'domcontentloaded' });
+    await signIn(next, 'admin');
+    await next.getByTestId('project-row').filter({ hasText: project }).waitFor();
+    await next.getByText(task, { exact: true }).waitFor();
+  } finally {
+    await fresh.close();
+  }
+}
+
 export function projectManagementAdapter(nonce: string): Record<string, StepHandler> {
   const project = `Project ${nonce}`;
   const alpha = `Task ${nonce} alpha`;
@@ -91,17 +104,12 @@ export function projectManagementAdapter(nonce: string): Record<string, StepHand
     reload: async ({ page, browser, origin }) => {
       await page.reload({ waitUntil: 'domcontentloaded' });
       await page.getByTestId('project-row').filter({ hasText: project }).waitFor();
-      const fresh = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
-      try {
-        const next = await fresh.newPage();
-        await next.goto(origin, { waitUntil: 'domcontentloaded' });
-        await signIn(next, 'admin');
-        await next.getByTestId('project-row').filter({ hasText: project }).waitFor();
-        await next.getByText(alpha, { exact: true }).waitFor();
-      } finally {
-        await fresh.close();
-      }
+      await freshSession(browser, origin, project, alpha);
       return { ok: true, detail: 'Reload and a new session still show the saved project and task.' };
+    },
+    'fresh-context': async ({ browser, origin }) => {
+      await freshSession(browser, origin, project, alpha);
+      return { ok: true, detail: 'A new browser context still shows the saved project and task after sign-in.' };
     },
     'role-boundary': async ({ page, origin }) => {
       const result = await page.evaluate(async (input: { origin: string; email: string; password: string; nonce: string }) => {

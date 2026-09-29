@@ -1,9 +1,11 @@
 import { spawn } from 'node:child_process';
-import { runTypedVerification } from './verification-runners';
+import { describeNodeTestOutcome, runTypedVerification } from './verification-runners';
 import { lstat, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createTwoFilesPatch } from 'diff';
 import { AgentPolicyError, toolRisk, type AgentManifest, type AgentToolName, type ToolRisk } from './agent-contract';
+import type { ChatTool } from '../ai-platform/types';
+import { isSecretPath } from './workspace-tools/paths';
 
 export const TOOL_FAILURE_CODES = ['PATH_NOT_FOUND', 'DIRECTORY_NOT_FOUND', 'EDIT_TARGET_NOT_FOUND', 'NO_MATCH', 'INVALID_PATCH', 'WRITE_DENIED', 'READ_DENIED', 'COMMAND_FAILED'] as const;
 export type ToolFailureCode = typeof TOOL_FAILURE_CODES[number];
@@ -30,14 +32,7 @@ function deny(message: string, risk: ToolRisk): never {
   throw new AgentPolicyError(message, risk);
 }
 
-export function isSecretPath(relativePosix: string): boolean {
-  const parts = relativePosix.split('/');
-  const base = parts.at(-1) ?? '';
-  if (parts.some(part => ['.aws', '.ssh', 'secrets'].includes(part.toLowerCase()))) return true;
-  if (/^(?:id_rsa|id_ed25519|credentials|\.netrc|\.npmrc|\.pypirc)$/i.test(base)) return true;
-  if (/\.(?:pem|p12|pfx|key)$/i.test(base)) return true;
-  return /^\.env(?:\.|$)/i.test(base) && !/^\.env\.(?:example|template|sample)$/i.test(base);
-}
+export { isSecretPath };
 
 function prefixAllowed(relativePosix: string, prefixes: string[]): boolean {
   return prefixes.some(prefix => relativePosix === prefix || relativePosix.startsWith(`${prefix}/`));
@@ -111,9 +106,32 @@ function authorize(manifest: AgentManifest, tool: AgentToolName, relative: strin
   return toolRisk(tool, Boolean(relative && isSecretPath(relative)));
 }
 
+const EDIT_HINT_LINES = 24;
+
+/** Says why an edit did not apply and shows the current text where the old text starts to differ. */
+export function editMismatchMessage(current: string, old: string, count: number): string {
+  if (count > 1) return `Edit text must match exactly once; it matches ${count} times. Include more surrounding lines so the old text is unique.`;
+  const lines = current.split('\n');
+  const oldLines = old.split('\n');
+  const anchorIndex = oldLines.findIndex(line => line.trim().length >= 8);
+  const anchor = anchorIndex >= 0 ? oldLines[anchorIndex].trim() : '';
+  const found = anchor ? lines.findIndex(line => line.trim() === anchor) : -1;
+  if (found < 0) return 'Edit text must match exactly once; it matches 0 times and its first distinctive line is not in the file. Read the file again or edit a smaller exact span.';
+  const start = Math.max(0, found - anchorIndex);
+  const span = lines.slice(start, start + Math.min(EDIT_HINT_LINES, oldLines.length)).map((line, index) => `${start + index + 1}: ${line}`).join('\n').slice(0, 2_000);
+  return `Edit text must match exactly once; it matches 0 times. Its first distinctive line is at line ${found + 1}, but other lines differ. Current text from line ${start + 1} (line numbers are not part of the file):\n${span}`;
+}
+
 async function walk(root: string, relative: string, visit: (relativePosix: string, full: string) => Promise<void>, remaining = { files: 200, depth: 6 }): Promise<void> {
   if (remaining.depth < 0 || remaining.files <= 0) return;
   const dir = path.resolve(root, ...relative.split('/').filter(Boolean));
+  const info = await lstat(dir).catch(() => null);
+  if (info?.isFile() && relative) {
+    if (isSecretPath(relative)) return;
+    remaining.files -= 1;
+    await visit(relative.split('/').filter(Boolean).join('/'), dir);
+    return;
+  }
   const entries = await readdir(dir, { withFileTypes: true });
   for (const entry of entries) {
     if (SKIP.has(entry.name) || entry.isSymbolicLink()) continue;
@@ -250,7 +268,7 @@ export async function executeTool(manifest: AgentManifest, root: string, baselin
     existed = true;
     previous = current;
     const count = current.split(old).length - 1;
-    if (count !== 1) throw new ToolResultError('INVALID_PATCH', 'Edit text must match exactly once');
+    if (count !== 1) throw new ToolResultError('INVALID_PATCH', editMismatchMessage(current, old, count));
     written = current.replace(old, replacement);
   } else {
     try {
@@ -267,6 +285,19 @@ export async function executeTool(manifest: AgentManifest, root: string, baselin
 }
 
 const AGENT_SAFE = new Set<string>(['read', 'grep', 'find', 'list', 'edit', 'write', 'git_diff', 'shell', 'runtime_status']);
+
+/** Model-facing schemas for the worktree tools. Every specialist runtime declares these and executes them through executeTool. */
+export const TOOL_SCHEMAS: Record<AgentToolName, ChatTool> = {
+  read: { name: 'read', description: 'Read a text file inside the read boundary.', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } },
+  grep: { name: 'grep', description: 'Search file contents inside the read boundary. Prefer grep for symbols, routes, imports, callers, and environment variables before reading a whole file.', parameters: { type: 'object', properties: { path: { type: 'string' }, query: { type: 'string' } }, required: ['query'] } },
+  find: { name: 'find', description: 'Find file names inside the read boundary.', parameters: { type: 'object', properties: { path: { type: 'string' }, query: { type: 'string' } }, required: ['query'] } },
+  list: { name: 'list', description: 'List a directory inside the read boundary.', parameters: { type: 'object', properties: { path: { type: 'string' } } } },
+  edit: { name: 'edit', description: 'Replace one exact text span inside the write boundary.', parameters: { type: 'object', properties: { path: { type: 'string' }, old: { type: 'string' }, replacement: { type: 'string' } }, required: ['path', 'old', 'replacement'] } },
+  write: { name: 'write', description: 'Write a text file inside the write boundary. Missing parent directories inside that boundary are created.', parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] } },
+  git_diff: { name: 'git_diff', description: 'Show the worktree diff against the task baseline.', parameters: { type: 'object', properties: {} } },
+  shell: { name: 'shell', description: 'Run node --test on one file inside the read boundary.', parameters: { type: 'object', properties: { argv: { type: 'array', items: { type: 'string' } } }, required: ['argv'] } },
+  runtime_status: { name: 'runtime_status', description: 'Read the observed runtime revision and service states.', parameters: { type: 'object', properties: {} } },
+};
 const COMMAND_SUMMARY_LIMIT = 1_200;
 
 export type AllowlistedCommandResult = {
@@ -274,12 +305,13 @@ export type AllowlistedCommandResult = {
   ok: boolean;
   exitCode: number | null;
   summary: string;
+  failureClass?: 'generated_code' | 'infrastructure';
 };
 
 /** Runs a required verification command through the same spawn path as the shell tool. */
 export async function runAllowlistedVerification(root: string, argv: readonly string[], signal: AbortSignal): Promise<AllowlistedCommandResult> {
   const typed = await runTypedVerification(root, argv, signal);
-  if (typed) return { disposition: typed.disposition, ok: typed.ok, exitCode: typed.exitCode, summary: typed.summary };
+  if (typed) return { disposition: typed.disposition, ok: typed.ok, exitCode: typed.exitCode, summary: typed.summary, failureClass: typed.failureClass };
   if (!isNodeTestArgv(argv)) {
     return { disposition: 'unavailable', ok: false, exitCode: null, summary: 'Verification command is not executable by the agent command runner' };
   }
@@ -295,7 +327,8 @@ export async function runAllowlistedVerification(root: string, argv: readonly st
   }
   try {
     const result = await spawnCaptured(process.execPath, args, root, signal);
-    return { disposition: 'ran', ok: result.ok, exitCode: result.exitCode, summary: redact(result.text).slice(0, COMMAND_SUMMARY_LIMIT) };
+    const described = describeNodeTestOutcome(redact(result.text), result.exitCode);
+    return { disposition: 'ran', ok: result.ok, exitCode: result.exitCode, summary: described.slice(0, COMMAND_SUMMARY_LIMIT) };
   } catch (error) {
     if (signal.aborted) throw error;
     const message = error instanceof Error ? error.message : 'Verification command failed to start';
@@ -314,13 +347,29 @@ function runNodeTest(cwd: string, file: string, signal: AbortSignal): Promise<{ 
 
 function spawnCaptured(executable: string, args: string[], cwd: string, signal: AbortSignal): Promise<{ ok: boolean; exitCode: number | null; text: string }> {
   return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(Object.assign(new Error('Verification cancelled'), { code: 'CANCELLED' }));
+      return;
+    }
+    let settled = false;
     const child = spawn(executable, args, { cwd, shell: false, windowsHide: true, signal, env: capturedCommandEnv() });
     let stdout = '';
     let stderr = '';
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      fn();
+    };
     child.stdout.on('data', chunk => { stdout = (stdout + String(chunk)).slice(0, 16_384); });
     child.stderr.on('data', chunk => { stderr = (stderr + String(chunk)).slice(0, 16_384); });
-    child.on('error', reject);
-    child.on('close', code => resolve({ ok: code === 0, exitCode: code, text: `${stdout}\n${stderr}\nexit ${code ?? 'null'}` }));
+    child.on('error', error => finish(() => {
+      if (signal.aborted || error.name === 'AbortError') reject(Object.assign(new Error('Verification cancelled'), { code: 'CANCELLED' }));
+      else reject(error);
+    }));
+    child.on('close', code => finish(() => {
+      if (signal.aborted) reject(Object.assign(new Error('Verification cancelled'), { code: 'CANCELLED' }));
+      else resolve({ ok: code === 0, exitCode: code, text: `${stdout}\n${stderr}\nexit ${code ?? 'null'}` });
+    }));
   });
 }
 

@@ -1,7 +1,12 @@
 import type { PreviewIdentity } from './preview-sandbox';
 import type { RunnerResult } from './verification-runners';
 
-export const APPROVED_RUNTIME_IMAGES = ['postgres:16-alpine', 'python:3.12-slim', 'node:22-alpine'] as const;
+/**
+ * nextjs-v1 runtime: the digest-pinned Node base plus OpenSSL and the starter lockfile's
+ * dependencies, built locally from docker/coding-worker/Dockerfile (target nextjs-runtime).
+ */
+export const NEXTJS_V1_RUNTIME_IMAGE = 'deplai-nextjs-runtime:1.0.0';
+export const APPROVED_RUNTIME_IMAGES = ['postgres:16-alpine', 'python:3.12-slim', 'node:22-alpine', NEXTJS_V1_RUNTIME_IMAGE] as const;
 export type ApprovedRuntimeImage = typeof APPROVED_RUNTIME_IMAGES[number];
 
 export const PREVIEW_FAILURE_CODES = [

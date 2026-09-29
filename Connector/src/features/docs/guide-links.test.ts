@@ -4,7 +4,7 @@ import { headingId, resolveGuideHref } from './guide-links';
 
 test('resolveGuideHref maps markdown files to dashboard docs routes', () => {
   assert.equal(resolveGuideHref('concepts.md'), '/dashboard/documentation/concepts');
-  assert.equal(resolveGuideHref('agents/security-agent.md'), '/dashboard/documentation/security-agent');
+  assert.equal(resolveGuideHref('preview.md'), '/dashboard/documentation/preview');
   assert.equal(resolveGuideHref('../how-it-works.md'), '/dashboard/documentation/how-it-works');
   assert.equal(resolveGuideHref('../architecture.md'), '/dashboard/documentation/how-it-works');
   assert.equal(resolveGuideHref('billing.md#plans'), '/dashboard/documentation/billing#plans');

@@ -12,6 +12,9 @@ test('plan tiers gate paid features', () => {
   assert.equal(planTierFromId('pro_50'), 'pro');
 
   assert.equal(planIncludesFeature('free', 'deploy', true), false);
+  assert.equal(planIncludesFeature('free', 'deplai_agent', true), false);
+  assert.equal(planIncludesFeature('starter_20', 'deplai_agent', true), true);
+  assert.equal(planIncludesFeature('pro_50', 'deplai_agent', true), true);
   assert.equal(planIncludesFeature('free', 'security_automation', true), false);
   assert.equal(planIncludesFeature('starter_20', 'security_automation', true), true);
   assert.equal(planIncludesFeature('starter_20', 'terraform_planning', true), true);
@@ -25,10 +28,12 @@ test('plan tiers gate paid features', () => {
 test('buildPlanFeatureMap exposes all feature flags', () => {
   const free = buildPlanFeatureMap('free', true);
   const starter = buildPlanFeatureMap('starter_20', true);
+  assert.equal(free.deplai_agent, false);
   assert.equal(free.customization, false);
   assert.equal(free.deploy, false);
   assert.equal(free.security_automation, false);
   assert.equal(starter.deploy, true);
+  assert.equal(starter.deplai_agent, true);
   assert.equal(starter.security_automation, true);
   assert.equal(starter.terraform_planning, true);
   assert.equal(starter.customization, false);

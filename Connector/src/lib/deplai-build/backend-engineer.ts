@@ -15,10 +15,9 @@ export function designBackend(input: { product: ProductArtifact; architecture: A
     const path = `/${feature.id.replace(/^feature-/, '')}`;
     const errors = ['validation', 'unauthenticated', 'forbidden', 'not_found', 'conflict'];
     const permission = auth ? 'member' : null;
-    return [
-      { path, method: 'GET' as const, request: {}, response: { items: 'array' }, errors, auth, permission, pagination: true, filter: ['name'], sort: ['name', 'created_at'], idempotent: true },
-      { path, method: 'POST' as const, request: { name: 'string' }, response: { id: 'string' }, errors, auth, permission, pagination: false, filter: [], sort: [], idempotent: false },
-    ];
+    const list: ApiContract = { path, method: 'GET', request: {}, response: { items: 'array' }, errors, auth, permission, pagination: true, filter: ['name'], sort: ['name', 'created_at'], idempotent: true };
+    const create: ApiContract = { path, method: 'POST', request: { name: 'string' }, response: { id: 'string' }, errors, auth, permission, pagination: false, filter: [], sort: [], idempotent: false };
+    return [list, create];
   })];
   const handler = `export async function handle(request, session, db){\n if (${auth ? '!session' : 'false'}) return { status: 401 };\n if (${auth ? "session.role !== 'member' && session.role !== 'admin'" : 'false'}) return { status: 403 };\n const organizationId = session?.organizationId;\n if (${tenant ? '!organizationId' : 'false'}) return { status: 403 };\n const row = await db.query("select id from records where id = $1 and organization_id = $2", [request.id, organizationId]);\n if (!row) return { status: 404 };\n return { status: 200, body: row };\n}\nexport const cookie = { httpOnly: true, sameSite: "lax", secure: true };\n`;
   if (/database\/|schema\.sql|migration/.test(handler)) throw new Error('Backend handler must not own database files');

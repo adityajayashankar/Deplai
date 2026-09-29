@@ -109,7 +109,9 @@ test('3. a build that finishes after a switch stays on conversation A', async ()
   const other = await service.workspace('user-a', second.id);
   assert.equal(again.conversation.status, 'done');
   assert.equal(again.executions[0]?.status, 'ready');
-  assert.equal(again.files[executionId]?.[0]?.contents, '<h1>Hosting</h1>');
+  assert.equal(again.revisions[executionId]?.source, 'legacy');
+  assert.equal((await service.executionFile('user-a', first.id, executionId, 'legacy', 'apps/web/index.html'))?.contents, '<h1>Hosting</h1>');
+  await assert.rejects(service.executionFile('user-a', second.id, executionId, 'legacy', 'apps/web/index.html'), /not found/i);
   assert.equal(other.executions.length, 0);
   assert.equal(other.messages.some((message) => message.body.includes('Hosting')), false);
 });
@@ -131,8 +133,10 @@ test('4. refreshing a completed conversation returns the transcript, files, and 
   });
   const refreshed = await service.workspace('user-a', first.id);
   assert.equal(refreshed.messages.some((message) => message.kind === 'request'), true);
-  assert.equal(refreshed.files[executionId]?.some((file) => file.path === 'apps/web/index.html'), true);
-  assert.equal(refreshed.files[executionId]?.some((file) => file.path === '.deplai/preview.html'), false);
+  const source = await service.executionRevision('user-a', first.id, executionId);
+  assert.equal(source.source, 'legacy');
+  assert.equal(source.files.some((file) => file.path === 'apps/web/index.html'), true);
+  assert.equal(source.files.some((file) => file.path === '.deplai/preview.html'), false);
   assert.equal(refreshed.executions[0]?.previewId, '00000000-0000-4000-8000-0000000000d1');
   assert.equal(refreshed.executions[0]?.specVersion, 1);
   assert.equal(refreshed.conversation.id, first.id);
@@ -160,7 +164,8 @@ test('5. switching between two built conversations does not mix files or status'
   for (const id of [first.id, second.id, first.id, second.id]) {
     const loaded = await service.workspace('user-a', id);
     const expected = rounds.find((round) => round.conversation.id === id)!;
-    assert.equal(loaded.files[expected.execution]?.[0]?.contents, expected.html);
+    assert.deepEqual(Object.keys(loaded.revisions), [expected.execution]);
+    assert.equal((await service.executionFile('user-a', id, expected.execution, 'legacy', 'apps/web/index.html'))?.contents, expected.html);
     assert.equal(loaded.messages.filter((message) => message.kind === 'request').every((message) => message.body === expected.body), true);
   }
 });
@@ -219,8 +224,8 @@ test('9. a follow-up build keeps the original transcript and both executions', a
   assert.deepEqual(requests, ['Build a hosting website', 'Make the hero more premium.']);
   assert.equal(loaded.executions.length, 2);
   assert.deepEqual(loaded.specs.map((item) => item.version), [1, 2]);
-  assert.equal(loaded.files['00000000-0000-4000-8000-0000000000e1']?.[0]?.contents, '<h1>Hosting</h1>');
-  assert.equal(loaded.files['00000000-0000-4000-8000-0000000000e2']?.[0]?.contents, '<h1>Premium</h1>');
+  assert.equal((await service.executionFile('user-a', first.id, '00000000-0000-4000-8000-0000000000e1', 'legacy', 'apps/web/index.html'))?.contents, '<h1>Hosting</h1>');
+  assert.equal((await service.executionFile('user-a', first.id, '00000000-0000-4000-8000-0000000000e2', 'legacy', 'apps/web/index.html'))?.contents, '<h1>Premium</h1>');
   assert.deepEqual(visibleTranscript(loaded.messages).map((row) => row.type), ['request', 'questions', 'files', 'request', 'questions', 'files']);
 });
 

@@ -57,14 +57,35 @@ export function validatePreviewRuntimeObservation(value: unknown): PreviewRuntim
     const service = raw as Record<string, unknown>;
     if (Object.keys(service).some(key => !['id', 'type', 'state', 'health', 'port', 'route', 'revision', 'restart_count', 'metrics'].includes(key)) || typeof service.id !== 'string' || typeof service.type !== 'string' || typeof service.state !== 'string' || typeof service.health !== 'string') throw new Error('Invalid preview service');
     assertIdentifier(service.id);
-    if (!/^[a-zA-Z][a-zA-Z0-9 _.-]{0,63}$/.test(service.type) || (service.port !== undefined && service.port !== null && (!Number.isInteger(service.port) || service.port < 1 || service.port > 65535)) || (service.route !== undefined && service.route !== null && (typeof service.route !== 'string' || !safeRoute(service.route))) || (service.revision !== undefined && service.revision !== null && (typeof service.revision !== 'string' || !revision.test(service.revision))) || (service.restart_count !== undefined && (!Number.isInteger(service.restart_count) || service.restart_count < 0 || service.restart_count > 100000)) || (service.metrics !== undefined && service.metrics !== null && (typeof service.metrics !== 'object' || Array.isArray(service.metrics)))) throw new Error('Invalid preview service');
-    return { id: service.id, type: service.type, state: checked(service.state, SERVICE_STATES), health: checked(service.health, SERVICE_STATES), port: service.port as number | null | undefined, route: service.route as string | null | undefined, revision: service.revision as string | null | undefined, restart_count: service.restart_count as number | undefined, metrics: safeRuntimeMetrics(service.metrics) };
+    const port = service.port;
+    const route = service.route;
+    const serviceRevision = service.revision;
+    const restartCount = service.restart_count;
+    const metrics = service.metrics;
+    if (!/^[a-zA-Z][a-zA-Z0-9 _.-]{0,63}$/.test(service.type)
+      || (port !== undefined && port !== null && (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535))
+      || (route !== undefined && route !== null && (typeof route !== 'string' || !safeRoute(route)))
+      || (serviceRevision !== undefined && serviceRevision !== null && (typeof serviceRevision !== 'string' || !revision.test(serviceRevision)))
+      || (restartCount !== undefined && (typeof restartCount !== 'number' || !Number.isInteger(restartCount) || restartCount < 0 || restartCount > 100000))
+      || (metrics !== undefined && metrics !== null && (typeof metrics !== 'object' || Array.isArray(metrics)))) throw new Error('Invalid preview service');
+    return {
+      id: service.id,
+      type: service.type,
+      state: checked(service.state, SERVICE_STATES),
+      health: checked(service.health, SERVICE_STATES),
+      port: port as number | null | undefined,
+      route: route as string | null | undefined,
+      revision: serviceRevision as string | null | undefined,
+      restart_count: restartCount as number | undefined,
+      metrics: safeRuntimeMetrics(metrics),
+    };
   });
   if (new Set(services.map(service => service.id)).size !== services.length) throw new Error('Duplicate preview service');
   const logs: RuntimeLog[] = (data.logs || []).map(raw => {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Invalid preview log'); const log = raw as Record<string, unknown>;
-    if (Object.keys(log).some(key => !['service_id', 'sequence', 'level', 'message'].includes(key)) || typeof log.service_id !== 'string' || !Number.isSafeInteger(log.sequence) || log.sequence < 0 || !['DEBUG', 'INFO', 'WARN', 'ERROR'].includes(log.level as string) || typeof log.message !== 'string' || log.message.length > 4096 || !services.some(service => service.id === log.service_id)) throw new Error('Invalid preview log');
-    return { service_id: log.service_id, sequence: log.sequence, level: log.level as RuntimeLog['level'], message: redactPreviewLog(log.message) };
+    const sequence = log.sequence;
+    if (Object.keys(log).some(key => !['service_id', 'sequence', 'level', 'message'].includes(key)) || typeof log.service_id !== 'string' || typeof sequence !== 'number' || !Number.isSafeInteger(sequence) || sequence < 0 || !['DEBUG', 'INFO', 'WARN', 'ERROR'].includes(log.level as string) || typeof log.message !== 'string' || log.message.length > 4096 || !services.some(service => service.id === log.service_id)) throw new Error('Invalid preview log');
+    return { service_id: log.service_id, sequence, level: log.level as RuntimeLog['level'], message: redactPreviewLog(log.message) };
   });
   const controls: ControlOutcome[] = (data.controls || []).map(raw => {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Invalid control outcome'); const control = raw as Record<string, unknown>;

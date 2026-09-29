@@ -42,8 +42,10 @@ export function claimPreviewOrigin(executionId: string, origin: string): boolean
 
 export function retargetRuntime(executionId: string, revisionId: string): boolean {
   const record = byExecution.get(executionId);
-  if (!record || record.identity.revisionId === revisionId) return false;
-  return false;
+  if (!record || !record.cleaned || !/^[a-f0-9]{64}$/i.test(revisionId) || record.identity.revisionId === revisionId) return false;
+  record.identity = { ...record.identity, revisionId };
+  record.browser = null;
+  return true;
 }
 
 export function healthyPreview(previewId: string): { origin: string; previewId: string; executionId: string; revisionId: string } | null {

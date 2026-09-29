@@ -1,3 +1,5 @@
+import { failureDigest } from './specialist-lifecycle';
+
 export type VerificationState = 'pending' | 'running' | 'passed' | 'failed' | 'skipped';
 
 export type VerificationSkipPolicy = 'forbid' | 'allow' | 'browser-only';
@@ -42,6 +44,24 @@ export type VerificationTrace = {
 };
 
 export type VerificationBlockReason = 'pending' | 'running' | 'failed' | 'stale' | 'skipped';
+
+export type VerificationRunStatus = 'running' | 'passed' | 'failed' | 'cancelled';
+
+/** One deterministic verification batch. Repair context uses the latest run. */
+export type VerificationRunRecord = {
+  id: string;
+  worktreeGeneration: string;
+  startedAt: string;
+  finishedAt?: string;
+  status: VerificationRunStatus;
+  runnerResults: Array<{
+    id: string;
+    command: string[];
+    state: VerificationState;
+    exitCode: number | null;
+    summary: string;
+  }>;
+};
 
 export const BROWSER_VERIFICATION_SKIP_REASON = 'Browser verification cannot run in the agent command runner. Downstream browser review still applies.';
 export const UNAVAILABLE_VERIFICATION_SKIP_REASON = 'Verification command is not executable in this environment.';
@@ -90,7 +110,7 @@ export function verificationTrace(records: readonly VerificationRecord[]): Verif
     startedAt: record.startedAt,
     durationMs: record.durationMs,
     exitCode: record.exitCode,
-    summary: record.summary?.slice(0, 400),
+    summary: record.summary ? boundedText(record.summary, SUMMARY_LIMIT) : record.summary,
     skipReason: record.skipReason,
     revision: record.revision,
     rerunCount: record.rerunCount,
@@ -142,7 +162,7 @@ export function beginVerificationRun(record: VerificationRecord, now = new Date(
 export function finishVerificationRun(record: VerificationRecord, result: { ok: boolean; exitCode: number | null; summary: string }, generation: string, startedMs: number, now = new Date()): void {
   record.state = result.ok ? 'passed' : 'failed';
   record.exitCode = result.exitCode;
-  record.summary = result.summary.slice(0, SUMMARY_LIMIT);
+  record.summary = boundedText(result.summary, SUMMARY_LIMIT);
   record.skipReason = undefined;
   record.completedAt = now.toISOString();
   record.durationMs = Math.max(0, now.getTime() - startedMs);
@@ -173,17 +193,21 @@ export function verificationFailureBody(records: readonly VerificationRecord[]):
     verification: first ? {
       command: [...first.command],
       exitCode: first.exitCode ?? null,
-      summary: (first.summary ?? '').slice(0, SUMMARY_LIMIT),
+      summary: boundedText(first.summary ?? '', SUMMARY_LIMIT),
     } : undefined,
     failures: failed.slice(0, 5).map(record => ({
       id: record.id,
       command: [...record.command],
       exitCode: record.exitCode ?? null,
-      summary: (record.summary ?? '').slice(0, SUMMARY_LIMIT),
+      summary: boundedText(record.summary ?? '', SUMMARY_LIMIT),
     })),
   };
 }
 
 export function boundedVerificationSummary(summary: string | undefined): string {
-  return (summary ?? '').replace(/\s+/g, ' ').trim().slice(0, 400);
+  return boundedText((summary ?? '').replace(/\s+/g, ' ').trim(), 400);
+}
+
+function boundedText(value: string, limit: number): string {
+  return value.length <= limit ? value : failureDigest(value, limit);
 }

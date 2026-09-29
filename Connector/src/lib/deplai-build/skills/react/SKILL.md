@@ -230,7 +230,9 @@ Use the form library and field components already in the project. If there is no
 
 - Associate every control with a visible label. Placeholder text is not the label.
 - Put the submit handler on the form `onSubmit`, not only on the button `onClick`, so Enter submits.
-- Prevent the default submit. Keep the typed values when the response is a validation error.
+- Prevent the default submit. Keep the typed values when submit fails. Call `setFormError` in the `catch` path and do not call `setValues({})` there.
+- Call `setValues({})` only in the `try` path after `await onSubmit(values)` resolves.
+- A test must not slice from `const handleSubmit` to `return (` and then forbid `setValues({})`. That slice includes the success reset. Assert that the `catch` block does not contain `setValues`.
 - Track `submitting` separately from `invalid`. A disabled submit button during the request is required. A permanently disabled button with no error text is not.
 - Map server field errors onto the same fields the client checks. Do not show only a banner when the API returns a field path the form can display.
 - Do not invent a validation schema library when the repo already has one. If it has none, validate with the same small functions the API client would trust and show messages next to fields.

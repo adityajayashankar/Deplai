@@ -22,11 +22,16 @@ import { AgentTaskFailure, createRepairTask, executeBuildTask, readWorktreeFiles
 import { conversationClosed } from './conversation-activity';
 import { ConversationAccessError } from './conversation-types';
 import { writeUserCodebase } from './user-codebase';
-import { snapshotFailedWorktree } from './project-revision';
+import { worktreeRecorder, type RevisionCaptureFailure, type RevisionRecorder, type RevisionStore } from './revision-store';import type { ImplementationSeed } from './task-executor';
+import { RUNTIME_GATE_ARTIFACT } from './runtime-gate-evidence';
 import { applicationRuntimeGaps, parseRuntimeHealth, type QualityDimensions } from './ready-gate';
 import type { ArchitectureArtifact } from './architect';
 import type { BuildScope } from './contracts';
 import { ApplicationPreviewError, runApplicationPreviewGate } from './application-preview-gate';
+import { EvaluatorUnavailable, visualEvaluatorModel, type EvaluatorModel } from './critics/evaluators';
+import { runtimePreviewUrl } from './preview-frame';
+import { PRODUCT_SPEC_ARTIFACT, runV1Pipeline, V1_CODING_MODEL, V1BuildError, type V1Mode, type V1PipelineInput, type V1PipelineResult, type V1TaskRecord } from './v1/pipeline';
+import { validateProductSpec, type ProductSpec } from './v1/product-spec';
 
 export class BuildBlocked extends Error {
   readonly status = 'blocked';
@@ -77,7 +82,22 @@ export type PipelineInput = {
   signal?: AbortSignal;
   onWorktree?: (root: string) => void | Promise<void>;
   onPreview?: (id: string) => void;
+  /** Durable generated-source store. Every production build records its revisions here. */
+  revisions?: RevisionStore;
+  /** Starts a fix build from a failed execution's durable revision. */
+  fixSeed?: FixSeed;
+  /** Generation stack. `nextjs-v1` is the fixed Next.js/Prisma builder; `legacy` keeps the multi-service path. */
+  stack?: 'nextjs-v1' | 'legacy';
+  /** Starts a modify build from a completed execution's durable revision (nextjs-v1). */
+  modifySeed?: ModifySeed;
+  /** Visual and product critics for nextjs-v1. Without one, evaluator checks are recorded as unavailable. */
+  evaluator?: EvaluatorModel;
+  v1Telemetry?: (executionId: string) => Pick<V1PipelineInput, 'recordTask' | 'recordEvaluation'>;
 };
+
+export type ModifySeed = { parentExecutionId: string; projectId: string; seedRevisionId: string; request: string };
+
+export type FixSeed = Omit<ImplementationSeed, 'materialize'> & { projectId: string };
 
 export type DeliveredCodebase = {
   status: 'ready';
@@ -95,6 +115,8 @@ export type DeliveredCodebase = {
     product: boolean;
     code: boolean;
     responsive: boolean;
+    accessibility?: boolean;
+    security?: boolean;
   };
   diagnostics: {
     buildSpecId: string;
@@ -125,6 +147,7 @@ type AgentWorkspace = {
   traces: TaskAgentTrace[];
   model: AgentModel;
   retain?: boolean;
+  recordRevision?: RevisionRecorder;
 };
 
 type Prepared = {
@@ -219,12 +242,17 @@ export async function runBuildPipeline(input: PipelineInput): Promise<DeliveredC
       terminalRecorded = true;
       throw new BuildBlocked('The preview renderer failed.');
     }
+    if (input.stack === 'nextjs-v1' && !input.inject) {
+      return await runNextjsV1(prepared, input, events, stageUsage, emit, () => { terminalRecorded = true; });
+    }
     if (input.agentModel && modelDepth(prepared.spec.complexity) && input.inject !== 'semantic-mismatch') {
       const root = await mkdtemp(path.join(tmpdir(), 'deplai-build-'));
       await input.onWorktree?.(root);
       events.push(event(prepared, 'AgentImplementationStarted'));
+      const recordRevision = revisionRecorder(input, prepared, root, events);
       try {
         if (buildDeleted(input, prepared.conversationId)) throw new ConversationAccessError(404);
+        const seed = await implementationSeed(input, prepared);
         const outcome = await runProductionImplementation({
           request: prepared.spec.originalRequest,
           conversationId: prepared.conversationId,
@@ -239,18 +267,20 @@ export async function runBuildPipeline(input: PipelineInput): Promise<DeliveredC
           seedFiles: rendered.files,
           onActivity: (notice) => emit(notice),
           signal: input.signal,
+          recordRevision,
+          seed,
         });
-        workspace = { root, architecture: outcome.architecture, revision: outcome.revision, scope: outcome.scope, traces: outcome.traces, model: input.agentModel };
+        workspace = { root, architecture: outcome.architecture, revision: outcome.revision, scope: outcome.scope, traces: outcome.traces, model: input.agentModel, recordRevision };
         rendered = { files: outcome.files, preview: outcome.preview, trace: prepared.architecture.trace, completedRequirements: prepared.spec.requirements.functional };
         for (const trace of outcome.traces) recordAgentStage(stageUsage, trace);
         events.push(event(prepared, 'AgentImplementationCompleted', outcome.traces.map(trace => `${trace.taskId}:${trace.resolvedSkills.join('+') || 'none'}`).join(' ')));
       } catch (error) {
         const traces = error instanceof AgentTaskFailure ? error.traces : [];
         if (!buildDeleted(input, prepared.conversationId)) {
+          await recordRevision?.('failed', traces.at(-1)?.taskId ?? null);
           await rememberFailure(input, prepared, events, error, traces, root);
           terminalRecorded = true;
         }
-        await snapshotFailedWorktree(root, path.join(tmpdir(), 'deplai-failed-executions'), prepared.userId, prepared.executionId).catch(() => undefined);
         await rm(root, { recursive: true, force: true });
         if (buildDeleted(input, prepared.conversationId)) throw new ConversationAccessError(404);
         if (error instanceof AgentTaskFailure) throw new BuildBlocked(error.message);
@@ -271,7 +301,10 @@ export async function runBuildPipeline(input: PipelineInput): Promise<DeliveredC
   } catch (error) {
     if (buildDeleted(input, prepared.conversationId)) throw error instanceof ConversationAccessError ? error : new ConversationAccessError(404);
     const active = workspace as AgentWorkspace | null;
-    if (opened && !terminalRecorded) await rememberFailure(input, prepared, events, error, active?.traces ?? [], active?.root ?? null);
+    if (opened && !terminalRecorded) {
+      await active?.recordRevision?.('failed');
+      await rememberFailure(input, prepared, events, error, active?.traces ?? [], active?.root ?? null);
+    }
     throw error;
   } finally {
     progress?.stop();
@@ -314,6 +347,38 @@ function prepareBuild(input: PipelineInput): Prepared {
   const design = directionFromSpec(spec, guidelines);
   const architecture = planImplementation(spec, plan, design);
   return { userId: input.userId, decisions: confirmed.decisions.map(item => ({ question: item.question, answer: item.answer })), guidelines, spec, plan, design, architecture, executionId: randomUUID(), conversationId: input.conversationId?.trim() || input.interviewId };
+}
+
+/** A delivered build is only Ready once its source is durable. The codebase folder is the legacy store for callers without one. */
+async function persistDelivered(input: PipelineInput, prepared: Prepared, files: Record<string, string>) {
+  if (!input.revisions) {
+    writeUserCodebase(prepared.userId, prepared.executionId, files);
+    return;
+  }
+  try {
+    await input.revisions.captureFiles(files, { userId: prepared.userId, conversationId: prepared.conversationId, executionId: prepared.executionId, kind: 'ready' });
+  } catch (error) {
+    throw new BuildBlocked(`The delivered source could not be stored durably: ${error instanceof Error ? error.message : 'revision capture failed'}.`, 'REVISION_CAPTURE_FAILED');
+  }
+}
+
+function revisionRecorder(input: PipelineInput, prepared: Prepared, root: string, events: PipelineEvent[]): RevisionRecorder | undefined {
+  if (!input.revisions) return undefined;
+  return worktreeRecorder(input.revisions, root, { userId: prepared.userId, conversationId: prepared.conversationId, executionId: prepared.executionId }, (failure: RevisionCaptureFailure) => {
+    events.push(event(prepared, 'RevisionCaptureFailed', `${failure.kind}${failure.taskId ? `:${failure.taskId}` : ''} ${failure.message}`));
+  });
+}
+
+async function implementationSeed(input: PipelineInput, prepared: Prepared): Promise<ImplementationSeed | undefined> {
+  const seed = input.fixSeed;
+  if (!seed) return undefined;
+  const store = input.revisions;
+  if (!store) throw new BuildBlocked('A fix build needs the durable revision store to restore the failed source.', 'SEED_UNAVAILABLE');
+  await store.recordLineage(prepared.executionId, { parentExecutionId: seed.parentExecutionId, seedRevisionId: seed.seedRevisionId });
+  return {
+    ...seed,
+    materialize: async (root) => { await store.materialize(prepared.userId, seed.projectId, seed.seedRevisionId, root); },
+  };
 }
 
 function checkpointIdentity(prepared: Prepared, events: PipelineEvent[]): ExecutionIdentity {
@@ -438,7 +503,7 @@ async function finalizeBuild(prepared: Prepared, rendered: RenderedProduct, inpu
     events.push(event(prepared, 'ArtifactCreated'));
     const sessionFiles = publishFiles(prepared, current, previewHtml, { critiqueCount, repairs, renderCount }, workspace?.traces ?? []);
     if (buildDeleted(input, prepared.conversationId)) throw new ConversationAccessError(404);
-    writeUserCodebase(prepared.userId, prepared.executionId, sessionFiles);
+    await persistDelivered(input, prepared, sessionFiles);
     events.push(event(prepared, 'ReadyForReview'));
     const visualEvidence = report.shots?.status === 'captured' ? `playwright:${report.shots.executionId}` : 'not-required';
     const screenshots = executionShots(prepared.executionId).map(({ png: _png, ...shot }) => shot);
@@ -498,12 +563,21 @@ async function finalizeApplicationPreview(prepared: Prepared, rendered: Rendered
       signal: input.signal,
       controlEnv: process.env,
       onNotice: emit,
+      recordRevision: workspace.recordRevision,
+      recordEvidence: input.revisions ? async (evidence) => {
+        try {
+          await input.revisions!.attachArtifacts({ userId: prepared.userId, conversationId: prepared.conversationId, executionId: prepared.executionId }, { [RUNTIME_GATE_ARTIFACT]: `${JSON.stringify(evidence, null, 2)}\n` }, evidence.revisionId);
+        } catch {
+          events.push(event(prepared, 'RevisionCaptureFailed', 'runtime gate evidence'));
+        }
+      } : undefined,
     });
   } catch (error) {
     if (error instanceof ApplicationPreviewError) throw new BuildBlocked(error.message, error.code);
     throw error;
   }
   workspace.retain = true;
+  workspace.revision = preview.revisionId;
   events.push(event(prepared, 'ProductReviewStarted'));
   events.push(event(prepared, 'VisualReviewStarted', 'runtime-preview'));
   events.push(event(prepared, 'CodeReviewStarted'));
@@ -517,7 +591,7 @@ async function finalizeApplicationPreview(prepared: Prepared, rendered: Rendered
   const sessionFiles = publishFiles(prepared, current, note, { critiqueCount: 1, repairs: preview.repairs, renderCount: preview.shots.length }, workspace.traces);
   input.onPreview?.(preview.previewId);
   if (buildDeleted(input, prepared.conversationId)) throw new ConversationAccessError(404);
-  writeUserCodebase(prepared.userId, prepared.executionId, sessionFiles);
+  await persistDelivered(input, prepared, sessionFiles);
   events.push(event(prepared, 'ReadyForReview'));
   const screenshots = preview.shots;
   return {
@@ -543,6 +617,8 @@ async function finalizeApplicationPreview(prepared: Prepared, rendered: Rendered
       product: preview.dimensions.intent && preview.dimensions.behavior,
       code: preview.dimensions.code,
       responsive: preview.dimensions.responsive,
+      accessibility: preview.dimensions.accessibility,
+      security: preview.dimensions.security,
     },
     diagnostics: {
       buildSpecId: prepared.spec.id,
@@ -563,6 +639,200 @@ async function finalizeApplicationPreview(prepared: Prepared, rendered: Rendered
       agentTraces: workspace.traces,
       dimensions: preview.dimensions,
     },
+  };
+}
+
+const unavailableEvaluator: EvaluatorModel = async () => { throw new EvaluatorUnavailable('No evaluator model is configured for this build.'); };
+
+async function seedSpec(store: RevisionStore, userId: string, parentExecutionId: string): Promise<ProductSpec | null> {
+  const raw = await store.readArtifact(userId, parentExecutionId, PRODUCT_SPEC_ARTIFACT);
+  if (!raw) return null;
+  try { return validateProductSpec(JSON.parse(raw)); } catch { return null; }
+}
+
+async function v1Mode(input: PipelineInput, store: RevisionStore): Promise<V1Mode> {
+  if (input.modifySeed) {
+    const seed = input.modifySeed;
+    return { kind: 'modify', request: seed.request, seed: { parentExecutionId: seed.parentExecutionId, projectId: seed.projectId, revisionId: seed.seedRevisionId, spec: await seedSpec(store, input.userId, seed.parentExecutionId), failure: null } };
+  }
+  if (input.fixSeed) {
+    const seed = input.fixSeed;
+    return { kind: 'fix', seed: { parentExecutionId: seed.parentExecutionId, projectId: seed.projectId, revisionId: seed.seedRevisionId, spec: await seedSpec(store, input.userId, seed.parentExecutionId), failure: seed.failure } };
+  }
+  return { kind: 'create' };
+}
+
+async function runNextjsV1(prepared: Prepared, input: PipelineInput, events: PipelineEvent[], stageUsage: StageUsage[], emit: (notice: ActivityNotice) => Promise<void>, markTerminal: () => void): Promise<DeliveredCodebase> {
+  if (!input.agentModel || !input.revisions || !input.organizationId) {
+    throw new BuildBlocked('The nextjs-v1 builder needs the production agent model, an organization and the durable revision store.', 'V1_RUNTIME_UNAVAILABLE');
+  }
+  events.push(event(prepared, 'AgentImplementationStarted', 'nextjs-v1'));
+  const telemetry = input.v1Telemetry?.(prepared.executionId);
+  try {
+    const result = await runV1Pipeline({
+      userId: prepared.userId,
+      organizationId: input.organizationId,
+      conversationId: prepared.conversationId,
+      executionId: prepared.executionId,
+      request: prepared.spec.originalRequest,
+      decisions: prepared.decisions,
+      mode: await v1Mode(input, input.revisions),
+      model: input.agentModel,
+      evaluator: input.evaluator ?? unavailableEvaluator,
+      visualModelId: visualEvaluatorModel(),
+      revisions: input.revisions,
+      recordTask: telemetry?.recordTask,
+      recordEvaluation: telemetry?.recordEvaluation,
+      emit,
+      onEvent: (type, detail) => { events.push(event(prepared, type, detail)); },
+      onWorktree: input.onWorktree,
+      onPreview: input.onPreview,
+      signal: input.signal,
+    });
+    for (const task of result.tasks) recordAgentStage(stageUsage, v1Trace(prepared, task));
+    return deliveredFromV1(prepared, result, events, stageUsage);
+  } catch (error) {
+    if (buildDeleted(input, prepared.conversationId)) throw new ConversationAccessError(404);
+    if (error instanceof V1BuildError) {
+      const blocked = new BuildBlocked(error.message, error.code);
+      await rememberFailure(input, prepared, events, blocked, error.tasks.map(task => v1Trace(prepared, task)), null);
+      markTerminal();
+      throw blocked;
+    }
+    throw error;
+  }
+}
+
+function deliveredFromV1(prepared: Prepared, result: V1PipelineResult, events: PipelineEvent[], stageUsage: StageUsage[]): DeliveredCodebase {
+  const check = (id: string) => result.gate.checks.find(item => item.id === id)?.ok ?? false;
+  const journeys = result.gate.checks.filter(item => item.id.startsWith('journey:')).every(item => item.ok);
+  const overflow = result.evaluation.findings.some(item => item.category === 'horizontal-overflow' && item.severity !== 'MINOR');
+  const visual = result.evaluation.evaluations.find(item => item.evaluator === 'visual');
+  const traces = result.tasks.map(task => v1Trace(prepared, task));
+  const repairs = result.heal.epochs.filter(epoch => epoch.repair).length;
+  const shots = result.evaluation.snapshots.map(item => ({
+    executionId: prepared.executionId,
+    conversationId: prepared.conversationId,
+    buildSpecId: prepared.spec.id,
+    buildSpecVersion: prepared.spec.version,
+    previewId: result.preview.previewId,
+    viewport: item.viewport,
+    route: item.route,
+    width: item.layout.viewportWidth,
+    height: item.viewport === 'mobile' ? 844 : 900,
+    sha256: item.screenshotSha256,
+    byteLength: item.screenshotBytes,
+    overflow: item.layout.horizontalOverflowPx > 8,
+  }));
+  events.push(event(prepared, 'AgentImplementationCompleted', result.tasks.map(task => `${task.taskId}:${task.skills.map(skill => skill.id).join('+') || 'none'}`).join(' ')));
+  recordStage(stageUsage, 'review', { validation: `ready-gate ${result.gate.ready ? 'passed' : 'failed'}; heal ${result.heal.stop}`, calls: result.heal.epochs.length });
+  if (repairs) recordStage(stageUsage, 'repair', { validation: `${repairs} self-healing repair(s)`, calls: repairs });
+  const advisories = result.gate.advisories.length ? ` Advisories: ${result.gate.advisories.slice(0, 3).join('; ')}.` : '';
+  return {
+    status: 'ready',
+    note: `${result.spec.identity.name} is ready to review. The Next.js application was built from revision ${result.revisionId.slice(0, 12)}, passed its preview health check, rendered at desktop and mobile widths, and completed its core journeys.${advisories}`,
+    decisions: prepared.decisions,
+    files: Object.entries(result.files).map(([filePath, contents]) => ({ path: filePath, contents })),
+    preview: {
+      url: runtimePreviewUrl(result.preview.origin!, prepared.executionId, result.revisionId),
+      reason: 'This preview is the running Next.js application built from the verified revision.',
+      id: result.preview.previewId,
+      executionId: prepared.executionId,
+      buildSpecId: prepared.spec.id,
+      buildSpecVersion: prepared.spec.version,
+    },
+    quality: {
+      runtime: check('preview-healthy'),
+      intent: journeys,
+      coverage: journeys,
+      visual: check('no-blocking-findings') && (visual?.status !== 'completed' || !visual.findings.some(item => item.severity === 'BLOCKING')),
+      identity: check('preview-revision'),
+      assumptions: true,
+      product: journeys,
+      code: result.tasks.every(task => task.status === 'completed'),
+      responsive: check('desktop-render') && check('mobile-render') && !overflow,
+    },
+    diagnostics: {
+      buildSpecId: prepared.spec.id,
+      version: prepared.spec.version,
+      originalRequest: prepared.spec.originalRequest,
+      executionId: prepared.executionId,
+      previewId: result.preview.previewId,
+      codebaseId: prepared.executionId,
+      events: events.map(item => item.type),
+      stageUsage,
+      plannerSummary: result.spec.summary,
+      builderReceivedSpec: true,
+      critiqueCount: result.heal.epochs.length,
+      repairCount: repairs,
+      renderCount: result.evaluation.snapshots.length,
+      visualEvidence: `playwright:${prepared.executionId}`,
+      screenshots: shots,
+      agentTraces: traces,
+    },
+  };
+}
+
+function v1Trace(prepared: Prepared, task: V1TaskRecord): TaskAgentTrace {
+  const total = task.usage.inputTokens + task.usage.outputTokens;
+  return {
+    taskId: task.taskId,
+    specialist: task.kind,
+    conversationId: prepared.conversationId,
+    buildSpecId: prepared.spec.id,
+    buildSpecVersion: prepared.spec.version,
+    executionId: prepared.executionId,
+    requiredSkills: task.skills.map(item => item.id),
+    resolvedSkills: task.skills.map(item => item.id),
+    skillBytes: Object.fromEntries(task.skills.map(item => [item.id, item.chars])),
+    skillInjections: task.bundle.skills.map(item => ({ id: item.id, version: item.version, included: [], omitted: [], chars: item.chars })),
+    resolvedTools: ['project_tree', 'search_files', 'read_files', 'write_files', 'apply_patch', 'run_command', 'complete_task', 'report_verification_issue'],
+    model: task.bundle.model || V1_CODING_MODEL,
+    runtime: 'pi',
+    modelCalls: task.usage.modelCalls,
+    inputTokens: task.usage.inputTokens,
+    outputTokens: task.usage.outputTokens,
+    durationMs: task.durationMs,
+    toolCalls: task.usage.toolCalls,
+    filesRead: [],
+    filesChanged: task.changedPaths,
+    verification: task.checks.length ? (task.checks.every(item => item.ok) ? 'PASS' : 'FAIL') : 'NOT_RUN',
+    status: task.status === 'completed' ? 'completed' : 'failed',
+    code: task.code,
+    maxOutputTokens: task.limits.maxOutputTokens,
+    contextSections: task.contextSections,
+    requestedOutputTokens: task.limits.maxOutputTokens,
+    providerMaxOutputTokens: null,
+    internalMaxOutputTokens: task.limits.maxOutputTokens,
+    effectiveOutputTokens: task.limits.maxOutputTokens,
+    capSource: 'nextjs-v1-task',
+    maxIterations: task.limits.maxTurns,
+    iterationsUsed: task.usage.modelCalls,
+    toolBudget: task.limits.toolBudget,
+    toolCallsUsed: task.usage.toolCalls,
+    taskTokenBudget: 0,
+    totalTokens: total,
+    remainingTokens: 0,
+    timeoutMs: task.limits.timeoutMs,
+    finishReasonsSeen: [],
+    lengthTruncations: 0,
+    completionToolCalls: task.status === 'completed' ? 1 : 0,
+    completionRejections: 0,
+    cachedTokens: task.usage.cachedTokens,
+    compactionEvents: 0,
+    retryCount: task.repairRounds,
+    verificationRuns: [],
+    completionRejectionReasons: [],
+    staleInvalidations: 0,
+    repeatedActionFingerprints: [],
+    classifiedComplexity: task.kind === 'repair' ? 'repair' : 'large',
+    resolvedMaxIterations: task.limits.maxTurns,
+    resolvedToolBudget: task.limits.toolBudget,
+    resolvedTimeoutMs: task.limits.timeoutMs,
+    resolvedTokenBudget: 0,
+    resolvedOutputTokenBudget: task.limits.maxOutputTokens,
+    policySource: task.kind === 'repair' ? 'repair-task' : 'task-complexity',
+    sourceRevisionId: task.revisionId,
   };
 }
 
@@ -792,6 +1062,8 @@ async function repairWithAgent(prepared: Prepared, workspace: AgentWorkspace, in
     signal: input.signal,
     onActivity: (notice) => emit({ ...notice, checkpoint: 'repairing', activity: notice.activity === 'preparing' ? 'repairing' : notice.activity }),
   });
+  const settled = await workspace.recordRevision?.(result.status === 'completed' ? 'repair' : 'failed', task.id);
+  result.trace.sourceRevisionId = settled?.revisionId ?? null;
   workspace.traces.push(result.trace);
   recordAgentStage(stageUsage, result.trace);
   events.push(event(prepared, 'AgentRepairCompleted', `${result.trace.taskId}:${result.trace.resolvedSkills.join('+') || 'none'}`));

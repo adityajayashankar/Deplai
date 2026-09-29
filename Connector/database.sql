@@ -437,17 +437,17 @@ INSERT IGNORE INTO billing_plans (
   10
 ),
 (
-  'starter_20', 'starter_20', 'Starter', 'Go from repo connect to approved AWS deploy without stitching scanners, agents, and Terraform yourself',
+  'starter_20', 'starter_20', 'Starter', 'Build with DeplAI Agent, then move from repo connect to approved AWS deploy in one workflow',
   499, 5399, 'monthly', 0, 0, 0, 0, 0,
   'Managed-LLM credits never expire. Annual credits are released monthly.',
-  '["Security Agent: SAST, dependency scans, and AI remediation","Terraform generation with plan review before every apply","DeplAI-managed LLMs — no vendor API keys required","Unlimited projects and deployment pipelines","Organization workspace to share with collaborators","Email support when something blocks your release"]',
+  '["DeplAI Agent: build and iterate full-stack applications","Security Agent: SAST, dependency scans, and AI remediation","Terraform generation with plan review before every apply","DeplAI-managed LLMs — no vendor API keys required","Unlimited projects and deployment pipelines","Organization workspace to share with collaborators","Email support when something blocks your release"]',
   20
 ),
 (
-  'pro_50', 'pro_50', 'Pro', 'For teams that need design iteration, fix velocity, and deploy confidence in one place',
+  'pro_50', 'pro_50', 'Pro', 'For teams that need DeplAI Agent, design iteration, fix velocity, and deploy confidence in one place',
   999, 10799, 'monthly', 0, 0, 0, 0, 1,
   'Managed-LLM credits never expire. Annual credits are released monthly.',
-  '["Everything in Starter","UI/UX customizer for safe, frontend-only design changes","Guided vulnerability fixes with human review gates","Traffic-aware AWS cost estimates before infrastructure applies","Priority support for production incidents","Organization roles, teams, and shared billing context"]',
+  '["Everything in Starter","DeplAI Agent: build and iterate full-stack applications","UI/UX customizer for safe, frontend-only design changes","Guided vulnerability fixes with human review gates","Traffic-aware AWS cost estimates before infrastructure applies","Priority support for production incidents","Organization roles, teams, and shared billing context"]',
   30
 ),
 (

@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { headingId, resolveGuideHref } from './guide-links';
+import { createHeadingIdResolver, resolveGuideHref } from './guide-links';
 import { MermaidBlock } from './MermaidBlock';
 
 type Block =
@@ -153,6 +153,7 @@ function Inline({ text }: { text: string }) {
 
 export function GuideMarkdown({ markdown }: { markdown: string }) {
   const blocks = parseBlocks(markdown);
+  const resolveHeadingId = createHeadingIdResolver();
   let skippedTitle = false;
   return (
     <div className="space-y-6 text-[15px] leading-7 text-black">
@@ -162,15 +163,17 @@ export function GuideMarkdown({ markdown }: { markdown: string }) {
           return null;
         }
         if (block.type === 'h1' || block.type === 'h2') {
+          const id = resolveHeadingId(block.text);
           return (
-            <h2 key={`${block.type}-${index}`} id={headingId(block.text)} className="scroll-mt-8 pt-2 font-display text-2xl font-semibold tracking-tight">
+            <h2 key={`${block.type}-${index}`} id={id} className="scroll-mt-8 pt-2 font-display text-2xl font-semibold tracking-tight">
               <Inline text={block.text} />
             </h2>
           );
         }
         if (block.type === 'h3') {
+          const id = resolveHeadingId(block.text);
           return (
-            <h3 key={`h3-${index}`} id={headingId(block.text)} className="scroll-mt-8 pt-1 text-lg font-semibold">
+            <h3 key={`h3-${index}`} id={id} className="scroll-mt-8 pt-1 text-lg font-semibold">
               <Inline text={block.text} />
             </h3>
           );

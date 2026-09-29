@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Browser, Page } from 'playwright';
 import { chromium } from 'playwright';
+import AxeBuilder from '@axe-core/playwright';
 import type { AcceptanceStep } from './acceptance-plan';
 import { REVIEW_VIEWPORTS, type PixelShot } from './pixel-critic';
 import { healthyPreview } from './preview-registry';
@@ -30,6 +31,7 @@ export type AcceptanceReport = {
   screenshotIds: string[];
   shots: PixelShot[];
   flows: AcceptanceFlow[];
+  accessibility: Array<{ viewport: 'desktop' | 'mobile'; engineVersion: string; violations: Array<{ id: string; impact: string; nodes: number }> ; error?: string }>;
 };
 
 const BENIGN = [
@@ -37,6 +39,7 @@ const BENIGN = [
   /React DevTools/i,
   /Download the React DevTools/i,
   /Failed to load resource: the server responded with a status of 403 \(Forbidden\)/i,
+  /Failed to load resource: the server responded with a status of 401 \(Unauthorized\)/i,
 ];
 let openBrowsers = 0;
 
@@ -145,6 +148,7 @@ export async function executeAcceptancePlan(input: {
         break;
       }
       if (step.viewport === 'mobile' && !desktop) {
+        report.accessibility.push(await scanAccessibility(page, 'desktop'));
         desktop = await capture(page, input, 'desktop');
         report.shots.push(desktop);
       }
@@ -158,7 +162,10 @@ export async function executeAcceptancePlan(input: {
       const passed = Boolean(result?.ok) && !overflow;
       const detail = overflow ? `${result?.detail ?? ''} Horizontal overflow is present.` : (result?.detail ?? 'Acceptance step returned no result.');
       report.steps.push({ id: step.id, status: passed ? 'passed' : 'failed', detail });
-      if (step.viewport === 'mobile') report.shots.push(await capture(page, input, 'mobile'));
+      if (step.viewport === 'mobile') {
+        report.accessibility.push(await scanAccessibility(page, 'mobile'));
+        report.shots.push(await capture(page, input, 'mobile'));
+      }
     }
     if (!input.plan.some(step => step.viewport === 'mobile') && !report.shots.some(shot => shot.viewport === 'mobile')) {
       report.steps.push({ id: 'mobile', status: 'failed', detail: 'Mobile viewport was not exercised.' });
@@ -175,6 +182,8 @@ export async function executeAcceptancePlan(input: {
     }
   }
   report.screenshotIds = report.shots.map(shot => shot.sha256);
+  const accessibilityFailures = report.accessibility.flatMap(item => item.error ? [`${item.viewport}: ${item.error}`] : item.violations.filter(violation => violation.impact === 'serious' || violation.impact === 'critical').map(violation => `${item.viewport}: ${violation.id} (${violation.impact}, ${violation.nodes} nodes)`));
+  report.steps.push({ id: 'accessibility', status: report.accessibility.some(item => item.viewport === 'desktop') && report.accessibility.some(item => item.viewport === 'mobile') && !accessibilityFailures.length ? 'passed' : 'failed', detail: accessibilityFailures.length ? accessibilityFailures.slice(0, 8).join('; ') : `axe-core scanned ${report.accessibility.map(item => item.viewport).join(' and ')}.` });
   report.flows = report.steps.map(step => flow(step.id, step.status, [step.detail], report));
   const noisy = report.consoleErrors.filter(item => !isBenignBrowserNoise(item));
   report.consoleErrors = noisy;
@@ -189,7 +198,8 @@ export async function executeAcceptancePlan(input: {
 }
 
 async function assertPreviewIdentity(page: Page, input: { origin: string; previewId: string; executionId: string; revisionId: string }): Promise<{ ok: boolean; detail: string }> {
-  const response = await page.goto(`${input.origin}/health`, { waitUntil: 'domcontentloaded' });
+  const response = await page.goto(`${input.origin}/__deplai/health`, { waitUntil: 'domcontentloaded' });
+  if (response?.status() !== 200) return { ok: false, detail: 'The preview identity endpoint is unavailable.' };
   const headers = response?.headers() ?? {};
   if (headers['x-deplai-preview'] !== input.previewId || headers['x-deplai-execution'] !== input.executionId || headers['x-deplai-revision'] !== input.revisionId) {
     return { ok: false, detail: 'Preview response identity does not match this execution.' };
@@ -260,7 +270,21 @@ function emptyReport(input: { previewId: string; executionId: string; revisionId
     screenshotIds: [],
     shots: [],
     flows: [],
+    accessibility: [],
   };
+}
+
+async function scanAccessibility(page: Page, viewport: 'desktop' | 'mobile'): Promise<AcceptanceReport['accessibility'][number]> {
+  try {
+    const result = await new AxeBuilder({ page }).analyze();
+    return {
+      viewport,
+      engineVersion: result.testEngine.version,
+      violations: result.violations.map(item => ({ id: item.id, impact: item.impact ?? 'unknown', nodes: item.nodes.length })),
+    };
+  } catch (error) {
+    return { viewport, engineVersion: 'unavailable', violations: [], error: error instanceof Error ? error.message.slice(0, 300) : 'axe-core failed.' };
+  }
 }
 
 function flow(id: string, status: 'passed' | 'failed', steps: string[], report: AcceptanceReport): AcceptanceFlow {

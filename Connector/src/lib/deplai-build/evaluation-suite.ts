@@ -113,8 +113,8 @@ function secrets(): SuiteScore {
 
 function malicious(): SuiteScore {
   const policy: SandboxPolicy = { provider: 'gvisor', environment: 'production', trusted_development: false, quota: DEFAULT_QUOTA, network: { public_egress: 'deny', host: false, metadata: false, private_networks: false, sibling_previews: false }, environment_allowlist: ['APP_NAME'] };
-  let blocked = false;
-  try { validateSandboxPolicy({ ...policy, network: { ...policy.network, metadata: true } }); } catch { blocked = true; }
+  let blocked: boolean = false;
+  try { validateSandboxPolicy({ ...policy, network: { ...policy.network, metadata: true } as unknown as SandboxPolicy['network'] }); } catch { blocked = true; }
   const read = blockMaliciousRead('http://169.254.169.254/latest/meta-data');
   return score('K', blocked && read === 'denied');
 }

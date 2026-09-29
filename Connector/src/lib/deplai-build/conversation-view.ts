@@ -38,7 +38,7 @@ export function visibleTranscript(messages: Array<Pick<MessageRecord, 'id' | 'ki
   const clarificationRefs = new Set(messages.filter((message) => message.kind === 'clarification' && message.refId).map((message) => message.refId));
   const rows: TranscriptRow[] = [];
   for (const message of messages) {
-    if (message.kind === 'request') rows.push({ type: 'request', id: message.id, refId: message.refId });
+    if (message.kind === 'request' || message.kind === 'change') rows.push({ type: 'request', id: message.id, refId: message.refId });
     else if (message.kind === 'understanding') {
       if (message.refId && clarificationRefs.has(message.refId)) continue;
       rows.push({ type: 'questions', id: message.id, refId: message.refId });
@@ -87,6 +87,14 @@ export function clarificationReadyForBuild(workspace: Pick<ConversationWorkspace
   if (!latest || latest.questions.length > 0) return null;
   if (latest.status !== 'accepted' && latest.status !== 'open') return null;
   return latest;
+}
+
+/** A retry rebuilds the accepted specification; answers come from the stored clarification, never the client. */
+export function acceptedAnswers(clarification: Pick<ClarificationRecord, 'questions' | 'choices' | 'custom'>): Array<{ questionId: string; choice: string }> {
+  return clarification.questions.map((question) => {
+    const custom = clarification.custom[question.id]?.trim();
+    return { questionId: question.id, choice: custom ? `custom:${custom}` : clarification.choices[question.id] || question.recommendationId };
+  });
 }
 
 export function activeSpec(workspace: ConversationWorkspace) {

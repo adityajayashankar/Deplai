@@ -6,7 +6,7 @@ import path from 'node:path';
 import type { BuildScope } from './contracts';
 import type { AgentManifest } from './agent-contract';
 import type { AgentModel, AgentModelTurn } from './agent-model';
-import { COMPLETION_NUDGE_MESSAGE, createPiAgentRuntime, LENGTH_CONTINUATION_MESSAGE } from './agent-runtime';
+import { COMPLETION_NUDGE_MESSAGE, createLegacyAgentRuntime, LENGTH_CONTINUATION_MESSAGE } from './agent-runtime';
 
 const scope: BuildScope = { owner_user_id: 'user1', organization_id: 'org1', project_id: 'proj1', session_id: 'sess1' };
 const revision = 'b'.repeat(40);
@@ -40,7 +40,7 @@ test('a length-truncated turn continues and cannot complete the task', async () 
       assert.match(input.messages.map(message => message.content).join('\n'), new RegExp(LENGTH_CONTINUATION_MESSAGE.split('\n')[1]));
       return done('schema continued');
     } };
-    const runtime = createPiAgentRuntime({ model, outputTokenBudget: 16_384 });
+    const runtime = createLegacyAgentRuntime({ model, outputTokenBudget: 16_384 });
     const id = await runtime.createSession(manifest(root));
     const result = await runtime.executeTask(id, 'Write the schema.');
     assert.equal(result.status, 'completed');
@@ -61,7 +61,7 @@ test('a normal stop without complete_task asks the agent to continue', async () 
       assert.match(input.messages.map(message => message.content).join('\n'), new RegExp(COMPLETION_NUDGE_MESSAGE.split('\n')[0]));
       return done('schema accepted');
     } };
-    const runtime = createPiAgentRuntime({ model });
+    const runtime = createLegacyAgentRuntime({ model });
     const id = await runtime.createSession(manifest(root));
     const result = await runtime.executeTask(id, 'Write the schema.');
     assert.equal(result.status, 'completed');
@@ -83,7 +83,7 @@ test('complete_task succeeds only when the required artifact exists', async () =
       if (step === 2) return turn({ finishReason: 'tool_calls', toolCalls: [{ id: 'w', name: 'write', arguments: { path: 'database/schema.sql', content: 'create table projects (id bigint primary key);\n' } }] });
       return done('schema created');
     } };
-    const runtime = createPiAgentRuntime({
+    const runtime = createLegacyAgentRuntime({
       model,
       completion: { expectedArtifacts: ['database/schema.sql'], acceptanceCriteria: ['schema exists'], verificationCommands: [] },
     });
@@ -108,7 +108,7 @@ test('length truncation can recover through a tool call and explicit completion'
       if (step === 3) return turn({ finishReason: 'tool_calls', toolCalls: [{ id: 'r', name: 'read', arguments: { path: 'database/schema.sql' } }] });
       return done('verified schema');
     } };
-    const runtime = createPiAgentRuntime({
+    const runtime = createLegacyAgentRuntime({
       model,
       outputTokenBudget: 16_384,
       completion: { expectedArtifacts: ['database/schema.sql'], acceptanceCriteria: [], verificationCommands: ['node --test'] },
@@ -133,14 +133,14 @@ test('a missing file is a tool result and a provider failure stays a model failu
       assert.doesNotMatch(observation, /MODEL_ERROR/);
       return done('observed missing schema');
     } };
-    const runtime = createPiAgentRuntime({ model });
+    const runtime = createLegacyAgentRuntime({ model });
     const id = await runtime.createSession(manifest(root));
     const result = await runtime.executeTask(id, 'Read the schema.');
     assert.equal(result.status, 'completed');
     assert.notEqual(result.code, 'MODEL_ERROR');
 
     const failing: AgentModel = { async complete() { throw Object.assign(new Error('gateway network down'), { code: 'PROVIDER_UNAVAILABLE' }); } };
-    const failedRuntime = createPiAgentRuntime({ model: failing });
+    const failedRuntime = createLegacyAgentRuntime({ model: failing });
     const failedId = await failedRuntime.createSession(manifest(root, { taskId: 'task-provider' }));
     const failed = await failedRuntime.executeTask(failedId, 'Read the schema.');
     assert.equal(failed.status, 'failed');
@@ -154,7 +154,7 @@ test('iteration, token, and timeout budgets fail instead of completing', async (
   try {
     await mkdir(path.join(root, 'database'), { recursive: true });
     const looping: AgentModel = { async complete() { return turn({ text: 'still working', finishReason: 'stop', toolCalls: [] }); } };
-    const iterationRuntime = createPiAgentRuntime({ model: looping });
+    const iterationRuntime = createLegacyAgentRuntime({ model: looping });
     const iterationId = await iterationRuntime.createSession(manifest(root, { maxIterations: 2, taskId: 'task-iterations' }));
     const iteration = await iterationRuntime.executeTask(iterationId, 'Keep going.');
     assert.equal(iteration.status, 'failed');
@@ -162,21 +162,21 @@ test('iteration, token, and timeout budgets fail instead of completing', async (
     assert.equal(iteration.budget?.iterationsUsed, 2);
 
     const expensive: AgentModel = { async complete() { return turn({ text: 'tokens', usage: { inputTokens: 150_000, outputTokens: 60_000, cachedTokens: 0 } }); } };
-    const tokenRuntime = createPiAgentRuntime({ model: expensive });
+    const tokenRuntime = createLegacyAgentRuntime({ model: expensive });
     const tokenId = await tokenRuntime.createSession(manifest(root, { tokenBudget: 200_000, taskId: 'task-tokens' }));
     const tokens = await tokenRuntime.executeTask(tokenId, 'Spend the budget.');
     assert.equal(tokens.status, 'failed');
     assert.equal(tokens.code, 'TOKEN_BUDGET_EXCEEDED');
 
     const slow: AgentModel = { async complete() { await new Promise(resolve => setTimeout(resolve, 1_200)); return turn({ text: 'late' }); } };
-    const timeoutRuntime = createPiAgentRuntime({ model: slow });
+    const timeoutRuntime = createLegacyAgentRuntime({ model: slow });
     const timeoutId = await timeoutRuntime.createSession(manifest(root, { timeoutMs: 1_000, taskId: 'task-timeout' }));
     const timed = await timeoutRuntime.executeTask(timeoutId, 'Wait.');
     assert.equal(timed.status, 'failed');
     assert.equal(timed.code, 'TIMEOUT');
 
     const healthy: AgentModel = { async complete() { await new Promise(resolve => setTimeout(resolve, 20)); return done('within timeout'); } };
-    const healthyRuntime = createPiAgentRuntime({ model: healthy });
+    const healthyRuntime = createLegacyAgentRuntime({ model: healthy });
     const healthyId = await healthyRuntime.createSession(manifest(root, { timeoutMs: 2_000, taskId: 'task-healthy' }));
     const healthyResult = await healthyRuntime.executeTask(healthyId, 'Finish promptly.');
     assert.equal(healthyResult.status, 'completed');
@@ -197,7 +197,7 @@ test('several model turns can spend more than 4000 output tokens and keep workin
       if (step < 4) return turn({ finishReason: 'tool_calls', usage: spent, toolCalls: [{ id: `w${step}`, name: 'write', arguments: { path: 'database/schema.sql', content: `create table step${step} (id bigint primary key);\n` } }] });
       return turn({ ...done('spent the output'), usage: spent });
     } };
-    const runtime = createPiAgentRuntime({ model, outputTokenBudget: 16_384 });
+    const runtime = createLegacyAgentRuntime({ model, outputTokenBudget: 16_384 });
     const id = await runtime.createSession(manifest(root));
     const result = await runtime.executeTask(id, 'Keep writing.');
     assert.equal(result.status, 'completed');

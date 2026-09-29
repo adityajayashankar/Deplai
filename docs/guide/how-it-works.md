@@ -1,73 +1,54 @@
-# Repository to production
+# How DeplAI builds applications
 
-DeplAI keeps security, frontend change, infrastructure planning, and deployment work attached to one selected **project**. A project is either a repository granted through the GitHub App or a ZIP you upload. You choose which workflows to run; completing one does not automatically start another.
+After you submit a product request (and any follow-up answers), DeplAI builds a real application—not a static mock.
 
-## The delivery path
+## What happens
+
+1. **Understand the requested product.** DeplAI interprets who the users are, what they need to do, and what the application must remember.
+2. **Identify pages, data, and workflows.** It plans the product shape from your description.
+3. **Create the application.** Implementation details are chosen and managed for you.
+4. **Start a working preview** once the application can run.
+5. **Evaluate important user journeys** against the running product.
+6. **Review desktop and mobile presentation.**
+7. **Identify material problems** such as broken flows, missing required features, or serious layout issues.
+8. **Improve the application** when those problems are found, then check again.
+9. **Save application versions** during the process so earlier work is not discarded.
 
 ```mermaid
 flowchart TD
-  A[Connect repository or ZIP] --> B[Select project]
-  B --> C[Repository intelligence]
-  C --> S[Security Agent]
-  C --> U[UI/UX customizer]
-  C --> D[Deploy]
-  S --> R[Review proposed patches]
-  R --> P[GitHub pull request and verification]
-  D --> T[Terraform plan]
-  T -->|Confirm| A1[AWS apply]
-  A1 --> I[Instance Management]
+  A[Your request] --> B[Understand the product]
+  B --> C[Create the application]
+  C --> D[Start preview]
+  D --> E[Check journeys and presentation]
+  E --> F{Material issue?}
+  F -->|Yes| G[Improve and save a new version]
+  G --> D
+  F -->|Required checks pass| H[Ready]
 ```
 
-| Step | What DeplAI does | Your decision point |
-| --- | --- | --- |
-| Connect | Uses the GitHub App grant or processes a ZIP in the selected project. | Choose the repository or archive. |
-| Understand | Detects source, manifests, build signals, and deployment evidence relevant to the requested workflow. | Review questions or warnings where a workflow asks for them. |
-| Secure | Runs selected scanners and presents normalized findings. | Select scope and review findings. |
-| Remediate | Produces validated proposed patches for selected findings. | Review every patch before persistence or PR creation. |
-| Customize | Plans and applies frontend-only visual changes. | Review scope, quality evidence, and final diff. |
-| Deploy | Produces Terraform and an AWS plan. | Confirm the plan before an AWS apply. |
-| Operate | Shows DeplAI-managed runtime resources after apply. | Start, stop, restart, or destroy deliberately. |
+You can inspect a preview as soon as one is available. Required checks continuing in the background do not mean the application is hidden until everything is finished. See [Preview your application](preview.md).
 
-## Security path
+## What DeplAI does not ask you to choose
 
-1. Open **Services → Security Agent** after selecting a project.
-2. Run SAST, SCA, Full Scan, and any relevant optional modules. DAST requires a verified target first.
-3. Review the grouped findings in **Results** and choose findings for remediation.
-4. In **Configure AI Agent**, select an eligible free remediation model.
-5. Inspect the proposed diffs in **Review**. Nothing is written to source at this point.
-6. Approve only the changes you accept. GitHub projects can open or update a pull request and run verification; ZIP projects retain downloadable/local patch output instead.
+You are not asked to pick a programming framework, data library, or authentication library. If DeplAI needs a product decision—such as who may administer the app—it asks in the conversation.
 
-Security remediation always uses DeplAI's platform OpenRouter route with an eligible free coding model. BYOK credentials, paid models, direct provider calls, and local model fallbacks are not remediation options. If no eligible model is available, refresh the list or retry later rather than changing provider settings.
+## Builds in a conversation
 
-## Frontend customization path
+Each submission that starts work is a **build**:
 
-**UI/UX customizer** is a separate frontend-only workflow. It maps the frontend, limits planned files and screens, evaluates visual and functional-safety checks, and presents a reviewable result. It must not be treated as a replacement for Security Agent or as authority to alter APIs, authentication, databases, or other business logic.
-
-The customizer has its own model-access behavior. Its Platform/BYOK/Auto choices do not change the Security Agent remediation policy.
-
-## Deploy path
-
-1. Open **Services → Deploy** for the selected project.
-2. Review repository evidence, answer architecture questions, and choose a deployment profile and budget.
-3. Inspect the generated Terraform bundle and the `terraform plan` output.
-4. Confirm the plan explicitly to permit `terraform apply` in your AWS account.
-5. Use **Instance Management** for DeplAI-managed resources after a successful apply.
-
-Deploy is AWS apply only. Planning notes may mention other clouds, but they are not an authorization to create resources there. Organization policy can require security evidence or approvals before confirmation.
-
-## State, history, and boundaries
-
-A live workflow is not the same as a saved **Session**. Sessions preserve status, logs, and available artifacts for later review; returning to a Session does not resume an interrupted interactive scan or apply. Return to the originating service to begin another run.
-
-GitHub remains the source-code system of record. Your AWS account remains the infrastructure system of record. DeplAI coordinates bounded workflows and approval gates; it does not auto-merge source changes or apply cloud changes without the required user decision.
-
-## Choose the right next page
-
-| Goal | Guide |
+| Kind of build | Starts from |
 | --- | --- |
-| Run and remediate a scan | [Security Agent](agents/security-agent.md) |
-| Authorize a runtime security target | [DAST](dast.md) |
-| Restyle a frontend safely | [UI/UX customizer](agents/uiux-customizer.md) |
-| Plan and apply AWS infrastructure | [Deploy](agents/deploy.md) |
-| Understand artifacts and resume limits | [Artifacts, state, and recovery](artifacts-and-state.md) |
-| Review platform and provider access | [Models and providers](model-providers.md) |
+| First build | Your accepted product request |
+| Retry | The same accepted request, as a new attempt |
+| Fix | The unsuccessful build and its failure information |
+| Modify | A **Ready** application version plus your change request |
+
+Previous builds remain in the conversation. See [Retry, Fix, and Modify](retry-a-build.md), [Ask DeplAI to fix](ask-deplai-to-fix.md), and [Modify](modify.md).
+
+## After the builder
+
+Saved source remains available after a temporary preview stops. Download a version when you want to work with the application outside DeplAI.
+
+DeplAI Agent does not currently attach a generated application to production hosting. AWS deployment remains a separate service for a connected repository or ZIP. See [FAQ](glossary.md#can-i-deploy-directly-from-deplai).
+
+Related: [Automatic application improvement](automatic-improvement.md) | [Application data](application-data.md) | [Authentication and roles](authentication-and-roles.md)

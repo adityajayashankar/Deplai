@@ -233,12 +233,13 @@ export function useAgentConversation(conversationId?: string) {
     ? workspace.executions.some((item) => item.status === 'running')
     : false;
   useEffect(() => {
-    if (!conversationId || (watchedStatus !== 'preparing' && watchedStatus !== 'writing' && !watchedExecution)) return;
+    if (!conversationId || (!busy && watchedStatus !== 'preparing' && watchedStatus !== 'writing' && !watchedExecution)) return;
     const timer = window.setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
       void hydrateRef.current(conversationId, generation.current, true);
     }, 2000);
     return () => window.clearInterval(timer);
-  }, [conversationId, watchedExecution, watchedStatus]);
+  }, [busy, conversationId, watchedExecution, watchedStatus]);
 
   useEffect(() => {
     if (!conversationId) return;
@@ -390,6 +391,53 @@ export function useAgentConversation(conversationId?: string) {
     }
   }, [conversationId, flushChoices, track]);
 
+  const retryBuild = useCallback(async (clarificationId: string) => {
+    if (!conversationId) return;
+    const id = conversationId;
+    setActionError('');
+    try {
+      await track(id, '/api/build/run', { conversationId: id, interviewId: clarificationId, retry: true });
+    } catch (error) {
+      if ((error as { name?: string }).name === 'AbortError') return;
+      setActionError(error instanceof Error ? error.message : 'The build could not be retried.');
+    }
+  }, [conversationId, track]);
+
+  /** Starts a fix build seeded from the failed build's durable revision; the server composes the failure context. */
+  const fixBuild = useCallback(async (clarificationId: string, executionId: string) => {
+    if (!conversationId) return;
+    const id = conversationId;
+    setActionError('');
+    try {
+      await track(id, '/api/build/run', { conversationId: id, interviewId: clarificationId, fixOf: { executionId } });
+    } catch (error) {
+      if ((error as { name?: string }).name === 'AbortError') return;
+      setActionError(error instanceof Error ? error.message : 'The fix build could not be started.');
+    }
+  }, [conversationId, track]);
+
+  /** Applies a change in place to a finished build; the server seeds it from that build's final revision. */
+  const modifyBuild = useCallback(async (executionId: string, text: string) => {
+    if (!conversationId) return;
+    const id = conversationId;
+    const current = workspaceRef.current;
+    setActionError('');
+    setPending(text);
+    if (current) publish(id, { ...current, conversation: { ...current.conversation, status: 'writing' } });
+    try {
+      await track(id, '/api/build/run', { conversationId: id, modifyOf: { executionId, request: text } });
+    } catch (error) {
+      const failed = error as { name?: string; workspace?: ConversationWorkspace };
+      if (failed.name === 'AbortError') return;
+      if (!failed.workspace && current) publish(id, current);
+      if (!failed.workspace) setPending('');
+      const wrapped = error instanceof Error ? error : new Error('The change could not be started.');
+      if (failed.workspace) (wrapped as Error & { persisted?: boolean }).persisted = true;
+      setActionError(wrapped.message);
+      throw wrapped;
+    }
+  }, [conversationId, track]);
+
   const updateAnswers = useCallback((choices: Record<string, string>, custom: Record<string, string>) => {
     const current = workspaceRef.current;
     const open = current ? openClarification(current) : null;
@@ -453,7 +501,7 @@ export function useAgentConversation(conversationId?: string) {
     }
   }, [conversationId]);
 
-  const retry = useCallback(() => {
+  const reload = useCallback(() => {
     if (!conversationId) {
       setBootNonce((value) => value + 1);
       return;
@@ -474,8 +522,11 @@ export function useAgentConversation(conversationId?: string) {
     sendRequest,
     sendAnswers,
     updateAnswers,
+    retryBuild,
+    fixBuild,
+    modifyBuild,
     stop,
     deleteConversation,
-    retry,
+    reload,
   };
 }

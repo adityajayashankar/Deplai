@@ -1,8 +1,11 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { deliverCodebase, presentBuild } from './build-run';
 import { acceptInterview } from './product-interview';
 import { previewDocument, readPreview, writePreview } from './preview-app';
+import { closePreviewRuntime } from './preview-browser';
+
+after(() => closePreviewRuntime());
 
 test('a product request opens a served preview and keeps session data', async () => {
   const build = presentBuild('A CRM for small accounting firms with organizations, team roles, clients, and dashboards.', 'user-1');

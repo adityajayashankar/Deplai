@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { isBillingEnforced } from '@/lib/ai-platform/subscription-access';
-import { getOrganizationSubscription } from '@/lib/billing/credits';
+import { getOrganizationPaidSubscription, getOrganizationSubscription } from '@/lib/billing/credits';
+import { hasPaidDeplaiAgentAccess } from '@/lib/billing/deplai-agent-entitlement';
 import { resolveBillingOrganization } from '@/lib/billing/organization-context';
 import type { SessionUser } from '@/lib/profile/store';
 import {
@@ -33,7 +34,14 @@ export async function denyUnlessPlanFeature(
   feature: PlanFeature,
 ): Promise<NextResponse | null> {
   if (!isBillingEnforced()) return null;
-  const { planId } = await resolveOrganizationPlanId(request, user);
+  const { organizationId, planId } = await resolveOrganizationPlanId(request, user);
+  if (feature === 'deplai_agent') {
+    const paidSubscription = await getOrganizationPaidSubscription(organizationId);
+    if (!hasPaidDeplaiAgentAccess(paidSubscription, true)) {
+      return planAccessDeniedResponse(feature);
+    }
+    return null;
+  }
   if (!planIncludesFeature(planId, feature)) {
     return planAccessDeniedResponse(feature);
   }

@@ -1,81 +1,68 @@
-# DeplAI in 5 minutes
+# Create your first application
 
-This quickstart creates a project, establishes repository evidence, and shows where customization, security, and deployment branch from that shared context.
+This walkthrough takes you from a signed-in workspace to a running preview.
 
 ## Before you begin
 
-You need a GitHub account and either a repository you may grant to the DeplAI GitHub App or a ZIP archive you are authorized to upload. Deployment additionally needs an AWS account and suitably scoped credentials. Model-assisted steps need platform access or a valid BYOK credential.
+Sign in with GitHub. GitHub is used for your DeplAI identity. Building an application from a description does not require connecting a repository.
 
-## 1. Sign in
+DeplAI Agent is included on paid Starter and Pro plans when billing is enforced. Open **Account → Billing** if the workspace asks you to upgrade.
 
-Choose **Continue with GitHub**. GitHub OAuth supplies identity, profile, email, and organization membership. It does not grant repository write access.
+## 1. Open DeplAI Agent
 
-If sign-in loops or returns an error, see [Authentication failures](troubleshooting.md#authentication-and-session).
+From the workspace, open **Services → DeplAI Agent** (`/dashboard/agents`).
 
-## 2. Connect or upload source
+Create a conversation or open an existing one. Each conversation holds one product thread: the original request, later changes, builds, and saved application versions.
 
-Open the project picker.
+## 2. Describe the application
 
-- For GitHub, install the DeplAI GitHub App and grant only the repositories you want DeplAI to use.
-- For a local project, upload a ZIP. DeplAI extracts it into a user-scoped workspace.
+Use **Build** mode. Write what you want as a product, not as a technology list.
 
-Select the resulting project before starting a service. If a GitHub repository is missing, refresh the installation and confirm the repository grant.
+Example:
 
-## 3. Establish repository context
+> Build a project management app for a small design agency. I need projects, tasks, due dates, team members, status filters and a dashboard.
 
-Deploy runs repository analysis as part of its planning path. Other services inspect the source they need. Repository analysis looks for languages, dependency manifests, frameworks, services, data stores, build and start commands, containers, CI, health signals, environment-variable names, and existing infrastructure.
+Say who will use it, what they should accomplish, what information it manages, and any roles or design direction. See [Writing a good request](writing-a-good-request.md).
 
-Conflicting or low-confidence evidence should be reviewed. The analyzer reports signals; it does not know undeclared operational requirements.
+## 3. Answer any follow-up questions
 
-## 4. Choose an outcome
+DeplAI may ask a short set of product questions before it builds—for example how people sign in, or who can administer the app. Choose an answer or keep DeplAI’s recommendation. You can refine the product later with [Modify](modify.md).
 
-| Goal | Start here | First useful output |
-| --- | --- | --- |
-| Restyle a frontend | **Services -> UI/UX customizer** | Structured manifest and proposed frontend changes |
-| Assess source and dependencies | **Services -> Security Agent** | Normalized findings and scan evidence |
-| Test a running application | **Services -> DAST** | Findings from a verified HTTP target |
-| Plan AWS infrastructure | **Services -> Deploy** | Repository context, review questions, architecture options, and estimate |
-| Review prior work | **Services -> Sessions** | Durable status, stage, metadata, and logs |
+## 4. Watch the build
 
-These workflows are independent. Run only those relevant to your goal.
+After you submit, DeplAI understands the request, creates the application, and starts a preview when the application can run. Activity updates appear as the work proceeds. You do not need to wait for every check before you look at a preview if one is already available.
 
-## 5. Configure model access when requested
+Typical activity includes understanding the application, building it, starting the preview, checking workflows, and improving issues.
 
-Choose one access mode:
+## 5. Open the preview
 
-| Mode | Use when |
+Open the **Preview** panel as soon as it becomes available. Use the application as a first-time user would: navigate, submit forms, and try important actions.
+
+While you review, DeplAI may still be checking journeys and presentation and may save improved versions. [Preview available and Ready](preview.md) explains the difference.
+
+## 6. Review files, checks, and history
+
+Use the inspector while the conversation is open:
+
+| Panel | What it is for |
 | --- | --- |
-| **Platform** | Your plan includes an appropriate model and you want DeplAI to manage provider credentials. |
-| **BYOK** | You want calls billed by your provider account or need a model available through your own key. |
-| **Auto** | You want a valid BYOK credential preferred when available, with platform fallback where policy permits. |
+| **Preview** | The running application for the selected build |
+| **Files** | Source for a saved application version |
+| **Logs** | Operational activity for the build |
+| **Checks** | Whether required application checks passed |
 
-Add and validate provider keys under **BYOK -> Keys**. Never paste an AWS key, GitHub token, or database password into a model-key field.
+Select an earlier build in the conversation to inspect that version’s preview, files, and checks.
 
-## 6. Review before mutation
+## 7. Request changes or download source
 
-Security remediation and customization produce changes for review. Deployment shows architecture, cost, Terraform, and plan stages before apply. Read the output at the boundary where it will change source or cloud state.
+When a build is **Ready**, use **Modify** to change the existing application in natural language. The previous version remains available.
 
-For a first run:
+If a build needs attention, use [Retry](retry-a-build.md) for another attempt from the same product request, or [Ask DeplAI to fix](ask-deplai-to-fix.md) to continue from that unsuccessful build.
 
-1. Use a non-production project or branch.
-2. Run the smallest relevant scan or workflow.
-3. Inspect skipped modules and warnings, not only failures.
-4. Review every proposed diff or Terraform plan.
-5. Use staging for the first application deployment.
-6. Confirm bootstrap and HTTP health before declaring the application live.
+When you want the source outside DeplAI, use **Download code** on the Files panel. The archive is produced from a saved application version.
 
-## 7. Inspect the durable record
+## What success looks like
 
-Open **Sessions** after the run. A `needs_review` session is waiting for a human decision, not failed. A completed infrastructure action may still require application health verification in the deployment surface.
+You can open a working preview, understand what DeplAI checked, request a change without starting over, and download source for a version you care about.
 
-## Quick decision guide
-
-| Question | Answer |
-| --- | --- |
-| SAST or DAST? | Start with SAST for source evidence; add DAST for an authorized running target. |
-| Scan or remediation? | Scan establishes evidence; remediation proposes source changes for selected findings. |
-| Retry or restart? | Retry a transient failed stage when context and inputs remain valid. Restart when source, credentials, policy, or architecture decisions changed. |
-| BYOK or platform? | BYOK for provider control and direct billing; platform for managed access within plan limits. |
-| Development or production? | Validate in development/staging first; production needs tighter permissions, review, backups, and health gates. |
-
-Related: [How it works](how-it-works.md) | [Security Agent](agents/security-agent.md) | [Deploy](agents/deploy.md) | [Troubleshooting](troubleshooting.md)
+Related: [How DeplAI builds applications](how-it-works.md) | [Your workspace](workspace.md) | [Troubleshooting](troubleshooting.md)

@@ -69,12 +69,16 @@ test('application ready logic requires runtime evidence and rejects static HTML'
     behaviorPassed: true,
     visualCaptured: true,
     visualPassed: true,
+    accessibilityPassed: true,
+    securityPassed: true,
     codePassed: true,
     previewMatches: true,
     criticBlockers: [],
   };
   const ready = evaluateReadyGate(input);
   assert.equal(ready.ready, true, ready.reasons.join('; '));
+  assert.equal(evaluateReadyGate({ ...input, accessibilityPassed: undefined }).ready, false);
+  assert.equal(evaluateReadyGate({ ...input, securityPassed: false }).ready, false);
   assert.equal(evaluateReadyGate({ ...input, health: { ...health, staticHtml: true } }).ready, false);
   assert.equal(evaluateReadyGate({ ...input, health: { ...health, browserPassed: false } }).dimensions.runtime, false);
   assert.equal(evaluateReadyGate({ ...input, health: { ...health, desktopScreenshot: false } }).ready, false);

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { skillPromptReport } from './agent-context';
 import type { AgentManifest } from './agent-contract';
 import type { AgentModel, AgentModelTurn } from './agent-model';
-import { NON_PROGRESS_POLICY, NON_PROGRESS_WARNING, createPiAgentRuntime } from './agent-runtime';
+import { NON_PROGRESS_POLICY, NON_PROGRESS_WARNING, createLegacyAgentRuntime } from './agent-runtime';
 import { executeTool } from './agent-tools';
 import { designArchitecture } from './architect';
 import type { BuildScope } from './contracts';
@@ -67,6 +67,26 @@ test('postgres guidance creates a greenfield schema after one missing lookup', a
   assert.match(report.text, /complete_task/);
 });
 
+test('grep searches a single file path, and a mismatched edit shows where the current text differs', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'deplai-tool-feedback-'));
+  try {
+    const signal = new AbortController().signal;
+    const status = () => ({ revision, services: [] });
+    const tools = manifest(root, { allowedTools: ['read', 'write', 'edit', 'grep'] });
+    await executeTool(tools, root, new Map(), 'write', { path: 'database/schema.sql', content: schemaSql }, signal, status);
+    const found = await executeTool(tools, root, new Map(), 'grep', { path: 'database/schema.sql', query: 'project_id' }, signal, status);
+    assert.equal(found.text, 'database/schema.sql:6:   project_id bigint NOT NULL');
+    await assert.rejects(
+      () => executeTool(tools, root, new Map(), 'edit', { path: 'database/schema.sql', old: 'CREATE TABLE tasks (\n  id bigint PRIMARY KEY\n  project_id bigint NOT NULL', replacement: 'x' }, signal, status),
+      (error: Error & { code?: string }) => error.code === 'INVALID_PATCH' && /matches 0 times/.test(error.message) && /Current text from line 4/.test(error.message) && /5:   id bigint PRIMARY KEY,/.test(error.message),
+    );
+    await assert.rejects(
+      () => executeTool(tools, root, new Map(), 'edit', { path: 'database/schema.sql', old: 'id bigint PRIMARY KEY', replacement: 'x' }, signal, status),
+      /matches 2 times/,
+    );
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('a write creates a missing schema directory inside the write boundary', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'deplai-schema-write-'));
   try {
@@ -94,7 +114,7 @@ test('repeated identical schema reads stop before the iteration limit', async ()
       if (step === 4) assert.match(input.messages.map(message => message.content).join('\n'), /NON_PROGRESS_DETECTED/);
       return turn({ toolCalls: [{ id: String(step), name: 'read', arguments: { path: 'database/schema.sql' } }] });
     } };
-    const runtime = createPiAgentRuntime({ model });
+    const runtime = createLegacyAgentRuntime({ model });
     const id = await runtime.createSession(manifest(root));
     const result = await runtime.executeTask(id, 'Write database/schema.sql.');
     assert.equal(result.status, 'failed');
@@ -117,7 +137,7 @@ test('a greenfield database task writes the schema, verifies it, and completes i
       const blob = input.messages.map(message => message.content).join('\n');
       if (step > 4) throw new Error(`database task kept going after turn ${step}: ${blob.slice(-800)}`);
       if (step === 1) {
-        assert.match(blob, /call complete_task/);
+        assert.match(blob, /call complete_task/i);
         assert.match(blob, /greenfield/i);
         assert.match(blob, /Greenfield schema/);
         return turn({ toolCalls: [{ id: '1', name: 'read', arguments: { path: 'database/schema.sql' } }] });

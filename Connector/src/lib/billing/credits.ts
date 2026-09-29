@@ -253,7 +253,7 @@ export const FALLBACK_PLANS: BillingPlan[] = [
     id: 'starter_20',
     name: 'starter_20',
     displayName: 'Starter',
-    description: 'Go from repo connect to approved AWS deploy without stitching scanners, agents, and Terraform yourself',
+    description: 'Build with DeplAI Agent, then move from repo connect to approved AWS deploy in one workflow',
     priceCents: 499,
     yearlyPriceCents: 5399,
     billingCadence: 'monthly',
@@ -266,6 +266,7 @@ export const FALLBACK_PLANS: BillingPlan[] = [
     isRecommended: false,
     bonusTermsCopy: 'Managed-LLM credits never expire. Annual credits are released 25 per month.',
     features: [
+      'DeplAI Agent: build and iterate full-stack applications',
       'Security Agent: SAST, dependency scans, and AI remediation',
       'Terraform generation with plan review before every apply',
       'DeplAI-managed LLMs — no vendor API keys required',
@@ -282,7 +283,7 @@ export const FALLBACK_PLANS: BillingPlan[] = [
     id: 'pro_50',
     name: 'pro_50',
     displayName: 'Pro',
-    description: 'For teams that need design iteration, fix velocity, and deploy confidence in one place',
+    description: 'For teams that need DeplAI Agent, design iteration, fix velocity, and deploy confidence in one place',
     priceCents: 999,
     yearlyPriceCents: 10799,
     billingCadence: 'monthly',
@@ -296,6 +297,7 @@ export const FALLBACK_PLANS: BillingPlan[] = [
     bonusTermsCopy: 'Managed-LLM credits never expire. Annual credits are released 62.5 per month.',
     features: [
       'Everything in Starter',
+      'DeplAI Agent: build and iterate full-stack applications',
       'UI/UX customizer for safe, frontend-only design changes',
       'Guided vulnerability fixes with human review gates',
       'Traffic-aware AWS cost estimates before infrastructure applies',
@@ -1156,6 +1158,29 @@ export async function getOrganizationSubscription(organizationId: string) {
   const rows = await query<SubscriptionRow[]>(
     `SELECT * FROM billing_subscriptions
      WHERE organization_id = ? AND status IN ('active', 'trialing')
+     ORDER BY updated_at DESC LIMIT 1`,
+    [organizationId],
+  );
+  return rows[0] ? {
+    planId: rows[0].plan_id,
+    status: rows[0].status,
+    cadence: rows[0].billing_cadence,
+    razorpayCustomerId: rows[0].razorpay_customer_id ?? null,
+    razorpaySubscriptionId: rows[0].razorpay_subscription_id ?? null,
+  } : null;
+}
+
+/**
+ * Reads only a fulfilled, paid organization subscription. Unlike
+ * getOrganizationSubscription, this deliberately excludes owner grants and
+ * trials so paid-only products cannot unlock before payment is active.
+ */
+export async function getOrganizationPaidSubscription(organizationId: string) {
+  const rows = await query<SubscriptionRow[]>(
+    `SELECT * FROM billing_subscriptions
+     WHERE organization_id = ?
+       AND status = 'active'
+       AND billing_cadence IN ('monthly', 'yearly')
      ORDER BY updated_at DESC LIMIT 1`,
     [organizationId],
   );

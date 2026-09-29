@@ -1,66 +1,75 @@
-# DeplAI client guide
+# DeplAI Client Documentation
 
-This is the customer-facing source for **Dashboard → Documentation** (`/dashboard/documentation`). It explains observable product behavior: connecting repositories, security scans and remediation, DAST authorization, UI/UX customization, AWS deployment, organizations, model access, and billing.
+This directory contains the customer-facing documentation embedded directly in the DeplAI application dashboard at **Dashboard → Documentation** (`/dashboard/documentation`).
 
-It is not an engineering handbook. Do not add service keys, Docker commands, database tables, internal hostnames, provider fallback implementation, or production-only operational data. Engineering documentation lives in [docs/internal/](../internal/README.md).
+It explains DeplAI from the user's perspective: describing an application, the autonomous build experience, working with previews, automatic quality checks, requesting modifications, inspecting files, downloading codebases, and managing workspace billing and organizations.
 
-## Publish a guide change
+Internal engineering implementation details, container runtimes, model routing internals, database schemas, and service credentials belong exclusively in the engineering handbook under [docs/internal/](../internal/README.md) and must not be mixed into this guide.
 
-The dashboard reads a generated bundle, not Markdown directly. Edit the relevant page below, then regenerate and validate it:
+---
 
-```bash
-cd Connector
-npm run docs:embed
-npm run test:docs
-npm run build
-```
+## Information Architecture
 
-Commit both the Markdown source and the generated `Connector/src/features/docs/guide-pages.ts`. Do not hand-edit that generated TypeScript file. Only pages listed in `Connector/scripts/embed-guide-docs.cjs` are published. `README.md`, `_internal-review.md`, and `security-remediation-mongodb.md` are intentionally not embedded.
+The client documentation is structured into the following sections:
 
-## Information architecture
-
-### Start here
-1. [Introduction](introduction.md)
-2. [Core concepts](concepts.md)
-3. [Repository to production](how-it-works.md)
-4. [Getting started](getting-started.md)
+### Getting Started
+1. [What is DeplAI?](introduction.md)
+2. [Create your first application](getting-started.md)
+3. [Understanding your workspace](workspace.md)
+4. [Preview your application](preview.md)
 5. [Why DeplAI](why-deplai.md)
 
-### Services
-6. [Security Agent](agents/security-agent.md)
-7. [DAST](dast.md)
-8. [Deploy](agents/deploy.md)
-9. [Instance management](instance-management.md)
-10. [UI/UX customizer](agents/uiux-customizer.md)
-11. [Code Reviewer](agents/code-reviewer.md)
-12. [Sessions](sessions.md)
-13. [Agents and workflows](agents-and-workflows.md)
-14. [Repository intelligence](repository-intelligence.md)
-15. [Artifacts, state, and recovery](artifacts-and-state.md)
+### Building Applications
+6. [Writing a good request](writing-a-good-request.md)
+7. [How DeplAI builds applications](how-it-works.md)
+8. [Application data and demo content](application-data.md)
+9. [Authentication and roles](authentication-and-roles.md)
+10. [Automatic application improvement](automatic-improvement.md)
 
-### Account and models
-16. [Organizations](organizations.md)
-17. [Plans, credits, and billing](billing.md)
-18. [Profile, usage, and invoices](profile-usage-and-invoices.md)
-19. [Security and data handling](security-and-data.md)
-20. [BYOK models](byok-models.md)
-21. [Models and providers](model-providers.md)
+### Working With Your Application
+11. [Files](files.md)
+12. [Application versions](versions.md)
+13. [Checks](checks.md)
+14. [Activity](activity.md)
+15. [Download code](download-code.md)
 
-### Help and reference
-22. [API and automation](api-and-automation.md)
-23. [Troubleshooting](troubleshooting.md)
-24. [Glossary and FAQ](glossary.md)
-25. [Design principles](design-principles.md)
-26. [Platform architecture](platform-architecture.md)
-27. [Production operations](production-operations.md)
-28. [Future direction](future-direction.md)
+### Improving an Application
+16. [Request changes](request-changes.md)
+17. [Retry a build](retry-a-build.md)
+18. [Ask DeplAI to fix](ask-deplai-to-fix.md)
+19. [Modify an existing application](modify.md)
 
-## Content rules
+### Application Quality
+20. [Application quality](application-quality.md)
 
-- Use dashboard labels exactly: **Services**, **BYOK**, **Account**, **Organizations**, **Your Profile**, and **Usage**.
-- State the approval boundary for every high-impact workflow. Remediation creates proposed diffs before review; Deploy requires plan confirmation; DAST requires a verified target.
-- Security remediation is platform OpenRouter free-model only. Do not tell users to add a BYOK key, choose a paid model, or use direct-provider access to run remediation.
-- Keep model-provider details scoped to the relevant product feature. General BYOK and Compare behavior does not override remediation policy.
-- Prefer task-specific pages for workflows and update Concepts, Glossary, Troubleshooting, and cross-links whenever a policy change makes their existing guidance inaccurate.
+### Projects and History
+21. [Projects, conversations, and history](projects-and-history.md)
 
-`_internal-review.md` is for the team and is never customer-facing.
+### Troubleshooting
+22. [Troubleshooting](troubleshooting.md)
+
+### FAQ and Reference
+23. [Terminology and concepts](concepts.md)
+24. [Frequently asked questions](glossary.md)
+
+### Account and Governance
+25. [Plans and billing](billing.md)
+26. [Organizations](organizations.md)
+27. [Security and data handling](security-and-data.md)
+
+---
+
+## Publishing Guide Changes
+
+The dashboard reads a statically embedded bundle rather than raw Markdown at runtime. After editing any documentation file in `docs/guide/`:
+
+1. Run the embedding script from the `Connector/` directory:
+   ```bash
+   cd Connector
+   npm run docs:embed
+   ```
+2. Verify tests:
+   ```bash
+   npm run test:docs
+   ```
+3. Commit both the modified Markdown files and the generated bundle at `Connector/src/features/docs/guide-pages.ts`.

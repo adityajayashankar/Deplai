@@ -116,7 +116,7 @@ test('a blocked task-database execution survives worktree cleanup and reopens', 
       }
       await record(checkpoint);
     },
-  }), (error: unknown) => error instanceof BuildBlocked && /task-database/.test(error.message) && /ITERATION_LIMIT/.test(error.message));
+  }), (error: unknown) => error instanceof BuildBlocked && /task-database/.test(error.message) && /REPAIR_DECISION_REQUIRED/.test(error.message));
 
   assert.deepEqual(seen, ['running', 'failed']);
   assert.ok(worktree);
@@ -128,16 +128,16 @@ test('a blocked task-database execution survives worktree cleanup and reopens', 
   assert.equal(loaded.executions.length, 1);
   const execution = loaded.executions[0];
   assert.equal(execution?.status, 'failed');
-  assert.equal(execution?.diagnostics?.failure?.code, 'ITERATION_LIMIT');
+  assert.equal(execution?.diagnostics?.failure?.code, 'REPAIR_DECISION_REQUIRED');
   assert.equal(execution?.diagnostics?.failure?.taskId, 'task-database');
   assert.equal(execution?.diagnostics?.failure?.specialist, 'database-architect');
-  assert.match(execution?.diagnostics?.failure?.message ?? '', /ITERATION_LIMIT/);
+  assert.match(execution?.diagnostics?.failure?.message ?? '', /REPAIR_DECISION_REQUIRED/);
   assert.equal(execution?.diagnostics?.temporaryWorktreeDiscarded, true);
   assert.deepEqual(execution?.diagnostics?.durableArtifacts, []);
   assert.equal(execution?.diagnostics?.diagnosticsIncomplete, false);
   const trace = execution?.diagnostics?.agentTraces.find((item) => item.taskId === 'task-database');
   assert.ok(trace);
-  assert.equal(trace?.runtime, 'pi-agent');
+  assert.equal(trace?.runtime, 'legacy');
   assert.ok((trace?.iterationsUsed ?? 0) > 1);
   assert.ok((trace?.modelCalls ?? 0) > 0);
   assert.equal(trace?.verificationRuns[0]?.state, 'failed');
@@ -155,7 +155,7 @@ test('a blocked task-database execution survives worktree cleanup and reopens', 
 
   const again = await service.workspace(userId, conversation.id);
   assert.equal(again.executions[0]?.id, execution?.id);
-  assert.equal(again.executions[0]?.diagnostics?.failure?.code, 'ITERATION_LIMIT');
+  assert.equal(again.executions[0]?.diagnostics?.failure?.code, 'REPAIR_DECISION_REQUIRED');
   assert.equal(again.executions[0]?.specVersion, execution?.specVersion);
   assert.equal(again.executions[0]?.diagnostics?.agentTraces.find((item) => item.taskId === 'task-database')?.iterationsUsed, trace?.iterationsUsed);
   assert.equal(again.specs.find((item) => item.specId === execution?.specId && item.version === execution?.specVersion)?.version, execution?.specVersion);
@@ -163,7 +163,7 @@ test('a blocked task-database execution survives worktree cleanup and reopens', 
   const afterRoute = await service.workspace(userId, conversation.id);
   assert.equal(afterRoute.messages.filter((message) => message.kind === 'error').length, 1);
   assert.equal(afterRoute.executions.length, 1);
-  assert.equal(afterRoute.executions[0]?.diagnostics?.failure?.code, 'ITERATION_LIMIT');
+  assert.equal(afterRoute.executions[0]?.diagnostics?.failure?.code, 'REPAIR_DECISION_REQUIRED');
   assert.equal(afterRoute.executions[0]?.diagnostics?.agentTraces.find((item) => item.taskId === 'task-database')?.verificationRuns[0]?.state, 'failed');
 });
 
@@ -318,6 +318,11 @@ test('an invalid skill persists a trace that shows the agent never started, afte
       filesRead: ['.env', 'database/schema.sql', '../secrets'],
       completionRejectionReasons: ['password=supersecret'],
       repeatedActionFingerprints: ['token: abcdef'],
+      toolObservations: [
+        { turn: 1, tool: 'read', target: 'database/schema.sql', result: 'ok' },
+        { turn: 2, tool: 'read', target: '.env', result: 'READ_DENIED' },
+        { turn: 3, tool: 'edit', target: 'database/schema.sql', result: 'INVALID_PATCH' },
+      ],
     };
     const checkpoint: ExecutionCheckpoint = terminalCheckpoint({
       userId,
@@ -343,6 +348,11 @@ test('an invalid skill persists a trace that shows the agent never started, afte
     assert.equal(execution?.diagnostics?.agentTraces[0]?.iterationsUsed, 0);
     assert.deepEqual(execution?.diagnostics?.agentTraces[0]?.filesRead, ['database/schema.sql']);
     assert.equal(execution?.diagnostics?.agentTraces[0]?.completionRejectionReasons[0], '[redacted]');
+    assert.deepEqual(execution?.diagnostics?.agentTraces[0]?.toolObservations?.map(item => [item.tool, item.target, item.result]), [
+      ['read', 'database/schema.sql', 'ok'],
+      ['read', null, 'READ_DENIED'],
+      ['edit', 'database/schema.sql', 'INVALID_PATCH'],
+    ]);
     assert.equal(JSON.stringify(execution?.diagnostics).includes('supersecret'), false);
     assert.equal(JSON.stringify(execution?.diagnostics).includes('.env'), false);
     assert.equal(execution?.diagnostics?.verificationRuns.length, 0);

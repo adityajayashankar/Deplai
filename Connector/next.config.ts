@@ -13,7 +13,7 @@ const agenticLayerUrl = (process.env.AGENTIC_LAYER_URL || 'http://127.0.0.1:8000
 
 const nextConfig: NextConfig = {
   reactCompiler: true,
-  serverExternalPackages: ['razorpay', 'pdfkit', 'ssh2', 'playwright', 'playwright-core'],
+  serverExternalPackages: ['razorpay', 'pdfkit', 'ssh2', 'playwright', 'playwright-core', '@earendil-works/pi-coding-agent', '@earendil-works/pi-agent-core', '@earendil-works/pi-ai'],
   async redirects() {
     return [
       {

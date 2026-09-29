@@ -40,13 +40,24 @@ const server = http.createServer((req, res) => {
     res.end('payload too large');
     return;
   }
+  if (req.url === '/__deplai/health') {
+    const body = JSON.stringify({
+      previewId: process.env.DEPLAI_PREVIEW_ID || '',
+      executionId: process.env.DEPLAI_EXECUTION_ID || '',
+      revisionId: process.env.DEPLAI_REVISION_ID || '',
+    });
+    res.writeHead(200, { ...identity, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(method === 'HEAD' ? undefined : body);
+    return;
+  }
   const target = destination(req.url || '/');
   if (!target || (target.origin !== new URL(web).origin && target.origin !== new URL(api).origin)) {
     res.writeHead(400, identity);
     res.end('path rejected');
     return;
   }
-  const headers = { ...req.headers, host: target.host };
+  // Next.js Server Actions and Auth.js compare the browser Origin with the forwarded host, not the upstream Host.
+  const headers = { ...req.headers, host: target.host, 'x-forwarded-host': req.headers.host || target.host, 'x-forwarded-proto': 'http' };
   for (const name of hop) delete headers[name];
   delete headers['x-deplai-preview'];
   delete headers['x-deplai-execution'];

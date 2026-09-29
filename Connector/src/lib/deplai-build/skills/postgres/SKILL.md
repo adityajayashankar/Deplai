@@ -155,14 +155,14 @@ For a write:
 - Two concurrent creates cannot both commit the same unique key.
 - A tenant predicate test shows another tenant's id is unchanged.
 
-When the task verification command is `node --test database/schema.test.js`, that file is the check. It reads `database/schema.sql` and asserts the CREATE TABLE statements for the product entities. `node --test` with no test file does not verify a schema. Do not require a live PostgreSQL server when the repository has none.
+For a greenfield Deplai application, the control plane applies `database/schema.sql` to isolated PostgreSQL and checks the actual schema. A generated `database/schema.test.js` is optional and cannot replace that database proof.
 
 When verification fails, fix the migration or the transaction boundary. Do not weaken a constraint to make the test pass.
 
 ## Completion criteria
 
 - When the repository already has a migration tool, the change is a new migration plus the model or query the application uses.
-- When the task's expected artifact is `database/schema.sql` and no migration tool exists, that SQL file is the schema. Write `database/schema.test.js` so the task verification reads it, then call `complete_task`. Do not keep the task open to invent an ORM migration or another discovery pass.
+- When the task's expected artifact is `database/schema.sql` and no migration tool exists, that SQL file is the schema. Run the control-plane PostgreSQL check, then call `complete_task`. Do not keep the task open to invent an ORM migration or another discovery pass.
 - Invariants are constraints, not comments.
 - Multi-row writes that must agree share one transaction in the existing abstraction.
 - Tenant and owner predicates are present.

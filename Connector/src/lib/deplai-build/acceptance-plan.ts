@@ -9,10 +9,13 @@ export function compileAcceptancePlan(app: AppSpec): AcceptanceStep[] {
     steps.push({ id: workflow.id, action: workflow.label, expected: `The product shows the result of ${workflow.label}`, viewport: 'desktop' });
   }
   if (app.acceptanceCriteria.some(item => item.id === 'AC_PERSIST')) {
-    steps.push({ id: 'reload', action: 'Reload the page', expected: 'Created projects, tasks, assignments, and status remain', viewport: 'desktop' });
+    const states = app.entities.flatMap(entity => entity.fields.filter(field => field.enumValues?.length).map(field => `${entity.name}.${field.name}`));
+    const expected = states.length ? `Created records remain, including ${states.join(', ')}` : 'Created records remain';
+    steps.push({ id: 'reload', action: 'Reload the page', expected, viewport: 'desktop' });
+    steps.push({ id: 'fresh-context', action: 'Open a fresh browser context', expected: 'Previously created records are still visible after authentication', viewport: 'desktop' });
   }
   if (app.roles.length > 1) {
-    steps.push({ id: 'role-boundary', action: `Sign in as ${app.roles.map(role => role.name).join(' and ')}`, expected: 'A member cannot perform an admin-only action', viewport: 'desktop' });
+    steps.push({ id: 'role-boundary', action: `Sign in as ${app.roles.map(role => role.name).join(' and ')}`, expected: 'Each role authenticates and an unknown principal is denied by the server', viewport: 'desktop' });
   }
   if (app.pages.some(page => page.name === 'Dashboard')) {
     steps.push({ id: 'dashboard', action: 'Open the dashboard', expected: 'The dashboard shows the persisted records', viewport: 'desktop' });

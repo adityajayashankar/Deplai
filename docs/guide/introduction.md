@@ -1,79 +1,57 @@
-# Introduction to DeplAI
+# What is DeplAI?
 
-DeplAI is an application engineering and delivery workspace. It connects a GitHub repository or ZIP project to bounded workflows for repository analysis, frontend customization, security testing, remediation, infrastructure planning, and AWS deployment.
+DeplAI is an autonomous application builder.
 
-## What DeplAI is
+You describe the product you want in ordinary language. DeplAI creates the application, runs it, evaluates important behavior, improves material issues it finds, and gives you an interactive preview plus the generated source.
 
-DeplAI coordinates several kinds of software rather than presenting one unrestricted AI agent:
-
-- deterministic repository inspection and validation;
-- specialized model-assisted workflows with explicit inputs and outputs;
-- security scanners executed in isolated containers;
-- typed infrastructure decisions and Terraform artifacts;
-- ownership, permission, and policy checks in the control plane;
-- human review before source or infrastructure changes;
-- durable records for sessions, findings, billing, and organization state.
-
-The useful mental model is a control plane for engineering work. A project anchors source, evidence, decisions, generated artifacts, and execution history. Each service consumes only the context it needs and returns a reviewable result.
+You choose the product. DeplAI manages the implementation.
 
 ```mermaid
 flowchart LR
-  R[Repository or ZIP] --> P[Project]
-  P --> U[Understand]
-  U --> C[Customize]
-  U --> S[Secure]
-  U --> D[Plan deployment]
-  C --> A[Review artifacts]
-  S --> A
-  D --> A
-  A --> X[Approved execution]
-  X --> O[Sessions and outputs]
+  A[Describe the application] --> B[DeplAI builds it]
+  B --> C[Preview becomes available]
+  C --> D[DeplAI tests and improves]
+  D --> E[Review and request changes]
+  E --> F[Inspect or download source]
 ```
 
-The paths are composable, not mandatory. You can run a security scan without customizing the frontend, or plan infrastructure without running remediation.
+You do not need to specify a frontend framework, backend framework, data library, authentication library, or build tooling. Describe who will use the application, what they should be able to do, and how it should feel.
 
-## Why it exists
+## What you can build
 
-Moving a repository toward production usually crosses source hosting, security scanners, design work, cloud architecture, Terraform, model providers, and operational diagnostics. Each tool sees a different fragment of the application. DeplAI keeps those fragments attached to one project and carries verified evidence between workflows.
+DeplAI is suited to product-shaped applications: stores, booking systems, dashboards, internal tools, membership sites, and similar software with pages, data, and workflows.
 
-This reduces repeated discovery, but it does not remove engineering judgment. Scanner findings can be false positives. Generated patches require review. Infrastructure estimates are planning inputs. A successful infrastructure apply does not prove that an application is healthy.
+Example:
 
-## Current capabilities
+> Build a project management app for a small design agency. I need projects, tasks, due dates, team members, status filters and a dashboard.
 
-| Area | Current behavior |
-| --- | --- |
-| Source | GitHub App repositories and local ZIP uploads become project-scoped workspaces. |
-| Understanding | Repository analysis identifies languages, manifests, frameworks, data stores, runtime signals, CI, health checks, and infrastructure hints. |
-| Customization | A frontend-focused workflow creates a structured customization manifest, proposed changes, validation results, snapshots, and previews. |
-| Security | SAST, SCA, SBOM, secrets, IaC, container, Kubernetes, CI/CD, API, optional DAST, and optional AWS cloud checks run when their prerequisites exist. |
-| Remediation | Findings are grouped and prioritized before candidate diffs are generated, validated, reviewed, and optionally sent to GitHub. |
-| Deployment | Repository evidence and user decisions produce architecture options, estimates, Terraform, plan output, and an approval-gated AWS apply path. |
-| Models | Platform and BYOK credentials use a shared provider catalog, routing policies, health, normalized errors, and usage records. |
-| Governance | Organizations provide members, roles, teams, projects, security policies, billing context, and audit events. Organizations are currently Beta. |
+DeplAI turns that request into a running application you can open, review, change, and download.
 
-## Control and responsibility
+## What DeplAI does
 
-DeplAI deliberately separates proposals from authority. Models can explain, classify, and generate candidates. Deterministic code checks identity, ownership, permissions, paths, payloads, policy, and required confirmation. Cloud credentials remain the customer's responsibility, and AWS charges remain on the customer's account.
+After you submit a request, DeplAI:
 
-High-impact operations have explicit boundaries:
+1. Understands the requested product.
+2. Identifies important pages, data, and workflows.
+3. Creates the application.
+4. Starts a working preview when the application can run.
+5. Checks important user journeys and how the product presents on desktop and mobile.
+6. Improves material problems it discovers.
+7. Saves application versions as work progresses.
 
-- remediation output is reviewed before persistence or pull-request handoff;
-- DAST requires a verified, authorized target;
-- Terraform apply requires confirmed plan intent;
-- runtime start, stop, reboot, and destroy are separate actions;
-- secrets are masked in ordinary UI and logs.
+A preview becoming available is not the same as **Ready**. Preview means you can look at the running application. Ready means DeplAI has also completed its required application checks successfully.
 
-## What DeplAI does not guarantee
+## What you keep control of
 
-- It does not guarantee detection of every vulnerability.
-- It does not prove application correctness after a deployment.
-- It does not auto-merge remediation into a protected branch.
-- It does not turn an unsupported infrastructure shape into a supported apply path.
-- It does not replace organization-specific security, compliance, disaster-recovery, or cost review.
-- It does not currently provide an autonomous, continuously operating software lifecycle.
+You review the preview, inspect files, request changes, and decide when the result is good enough to take further. Automated checks improve the generated result; they do not replace your review of important behavior before you launch the product yourself.
+
+DeplAI does not currently publish a generated application to a production host or custom domain from the builder. You can download the source and continue outside DeplAI. Connecting an existing GitHub repository or ZIP and deploying it to AWS is a separate workspace service. See [Can I deploy from DeplAI?](glossary.md#can-i-deploy-directly-from-deplai).
 
 ## Where to start
 
-Read [DeplAI in 5 minutes](getting-started.md) for the shortest working path. Read [How DeplAI fits together](platform-architecture.md) for service and trust boundaries, or [Core concepts](concepts.md) for the vocabulary used throughout the guide.
+1. [Create your first application](getting-started.md)
+2. [Writing a good request](writing-a-good-request.md)
+3. [How DeplAI builds applications](how-it-works.md)
+4. [Automatic application improvement](automatic-improvement.md)
 
-Related: [Why DeplAI](why-deplai.md) | [Repository to production](how-it-works.md) | [Design principles](design-principles.md)
+Related: [Why DeplAI](why-deplai.md) | [Your workspace](workspace.md) | [FAQ](glossary.md)

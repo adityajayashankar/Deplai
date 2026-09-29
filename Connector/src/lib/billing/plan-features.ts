@@ -5,6 +5,7 @@ import { planDisplayName } from '@/lib/billing/credit-catalog';
 export type PlanTier = 'free' | 'starter' | 'pro' | 'enterprise';
 
 export type PlanFeature =
+  | 'deplai_agent'
   | 'managed_llm'
   | 'security_automation'
   | 'terraform_planning'
@@ -24,6 +25,7 @@ const TIER_RANK: Record<PlanTier, number> = {
 };
 
 const FEATURE_MIN_TIER: Record<PlanFeature, PlanTier> = {
+  deplai_agent: 'starter',
   managed_llm: 'starter',
   security_automation: 'starter',
   terraform_planning: 'starter',
@@ -37,6 +39,7 @@ const FEATURE_MIN_TIER: Record<PlanFeature, PlanTier> = {
 };
 
 const NAV_FEATURE_BY_ID: Partial<Record<string, PlanFeature>> = {
+  'deplai-agent': 'deplai_agent',
   customization: 'customization',
   dast: 'dast',
   cloud: 'cloud',
@@ -76,6 +79,7 @@ export function buildPlanFeatureMap(
   billingEnforced: boolean = isBillingEnforced(),
 ): Record<PlanFeature, boolean> {
   return {
+    deplai_agent: planIncludesFeature(planId, 'deplai_agent', billingEnforced),
     managed_llm: planIncludesFeature(planId, 'managed_llm', billingEnforced),
     security_automation: planIncludesFeature(planId, 'security_automation', billingEnforced),
     terraform_planning: planIncludesFeature(planId, 'terraform_planning', billingEnforced),

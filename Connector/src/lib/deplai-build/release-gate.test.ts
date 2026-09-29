@@ -25,7 +25,8 @@ test('the reporting benchmark follows the architect and covers queue failures', 
   assert.equal(byName.get('missing file'), 'missing-file');
   assert.equal(byName.get('queue recovered'), 'completed');
   assert.equal(byName.get('preview reset'), 'reset');
-  assert.equal(result.cases.find(item => item.name === 'duplicate submission')?.jobs, 1);
+  const duplicateSubmission = result.cases.find(item => item.name === 'duplicate submission');
+  assert.equal(duplicateSubmission && 'jobs' in duplicateSubmission ? duplicateSubmission.jobs : undefined, 1);
 });
 
 test('the imported repository benchmark preserves the framework and the revision', () => {

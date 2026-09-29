@@ -2,7 +2,7 @@ import { assertGlmModel, isGlm53Model } from './agent-contract';
 import { internalMaxOutputTokens, OMITTED_REQUEST_OUTPUT_FALLBACK } from '../ai-platform/output-budget';
 import type { ChatTool, GatewayContext, NormalizedChatRequest, NormalizedChatResponse } from '../ai-platform/types';
 
-export type AgentModelMessage = { role: 'system' | 'user' | 'assistant' | 'tool'; content: string; toolCallId?: string };
+export type AgentModelMessage = { role: 'system' | 'user' | 'assistant' | 'tool'; content: string; toolCallId?: string; toolCalls?: Array<{ id: string; name: string; arguments: string }> };
 export type AgentToolCall = { id: string; name: string; arguments: Record<string, unknown> };
 export type AgentFinishReason = 'stop' | 'tool_calls' | 'length' | 'content_filter' | 'error' | 'unknown';
 export type AgentModelTurn = {
@@ -12,7 +12,7 @@ export type AgentModelTurn = {
   usage: { inputTokens: number; outputTokens: number; cachedTokens: number };
 };
 export type AgentModel = {
-  complete(input: { model: string; messages: AgentModelMessage[]; signal: AbortSignal; timeoutMs: number; maxTokens?: number; tools?: ChatTool[]; onDelta?: (text: string) => void; onAttempt?: (attempt: number, limit: number) => void }): Promise<AgentModelTurn>;
+  complete(input: { model: string; messages: AgentModelMessage[]; signal: AbortSignal; timeoutMs: number; maxTokens?: number; tools?: ChatTool[]; onDelta?: (text: string) => void; onAttempt?: (attempt: number, limit: number) => void; maxAttempts?: number }): Promise<AgentModelTurn>;
 };
 
 export function normalizeFinishReason(value: string | null | undefined): AgentFinishReason {
@@ -40,7 +40,8 @@ export function createGatewayAgentModel(executeChat: (context: GatewayContext, r
       assertGlmModel(input.model);
       let attempt = 0;
       let lastCode = 'MODEL_ERROR';
-      const limit = 2;
+      const limit = input.maxAttempts === 1 ? 1 : 2;
+      const spent = { inputTokens: 0, outputTokens: 0, cachedTokens: 0 };
       while (attempt < limit) {
         attempt += 1;
         input.onAttempt?.(attempt, limit);
@@ -48,7 +49,7 @@ export function createGatewayAgentModel(executeChat: (context: GatewayContext, r
         try {
           const response = await withTimeout(input.timeoutMs, input.signal, () => executeChat(context, {
             model: input.model,
-            messages: input.messages.map(message => ({ role: message.role, content: message.content, toolCallId: message.toolCallId })),
+            messages: input.messages.map(message => ({ role: message.role, content: message.content, toolCallId: message.toolCallId, ...(message.toolCalls?.length ? { toolCalls: message.toolCalls } : {}) })),
             accessMode: 'platform',
             routingPolicy: 'default',
             stream: false,
@@ -58,19 +59,25 @@ export function createGatewayAgentModel(executeChat: (context: GatewayContext, r
             metadata: { product: 'deplai-build', stage: 'agent_runtime' },
           }));
           if (response.fallback.count || !isGlm53Model(response.model)) throw Object.assign(new Error('GLM-5.3 fallback is not allowed'), { code: 'MODEL_SUBSTITUTED' });
+          const usage = { inputTokens: spent.inputTokens + response.usage.inputTokens, outputTokens: spent.outputTokens + response.usage.outputTokens, cachedTokens: spent.cachedTokens + (response.usage.cachedTokens ?? 0) };
+          if (normalizeFinishReason(response.finishReason) === 'error' && attempt < limit) {
+            Object.assign(spent, usage);
+            lastCode = 'PROVIDER_UNAVAILABLE';
+            continue;
+          }
           const text = response.output ?? '';
           for (const chunk of chunks(text, 80)) input.onDelta?.(chunk);
           return {
             text,
             toolCalls: response.toolCalls.map((call, index) => ({ id: call.id || `tool-${index + 1}`, name: call.name, arguments: parseArgs(call.arguments) })),
             finishReason: response.finishReason,
-            usage: { inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens, cachedTokens: response.usage.cachedTokens },
+            usage,
           };
         } catch (error) {
           const code = (error as { code?: string }).code || 'MODEL_ERROR';
           if (code === 'CANCELLED' || input.signal.aborted) throw error;
           lastCode = code;
-          if (!RETRYABLE.has(code) || attempt >= 2) throw error;
+          if (!RETRYABLE.has(code) || attempt >= limit) throw error;
         }
       }
       throw Object.assign(new Error('GLM-5.3 request failed'), { code: lastCode });

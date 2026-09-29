@@ -7,12 +7,12 @@ import { aw, awFocus, awSans } from './tokens';
 export function AgentAccountMenu({
   userName,
   userEmail,
-  userWorkspace,
+  planName,
   initials,
 }: {
   userName: string;
   userEmail?: string;
-  userWorkspace?: string;
+  planName?: string | null;
   initials: string;
 }) {
   return (
@@ -39,8 +39,8 @@ export function AgentAccountMenu({
           </span>
           <div className="min-w-0 flex-1">
             <p className="truncate text-[13px] font-medium" style={{ color: aw.text }}>{userName || 'You'}</p>
-            <p className="truncate text-[11px]" style={{ color: aw.muted }}>
-              {userWorkspace || 'DeplAI workspace'}
+            <p className="min-h-[1lh] truncate text-[11px]" style={{ color: aw.muted }}>
+              {planName ? `${planName} plan` : null}
             </p>
           </div>
           <ChevronDown

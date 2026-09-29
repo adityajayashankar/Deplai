@@ -85,7 +85,7 @@ export function publishArchitecture(app: AppSpec, architecture = compileArchitec
     throw new Error(`${architecture.blocked.code}: ${architecture.blocked.message}`);
   }
   const requirement = app.acceptanceCriteria[0]?.id ?? 'feature-request';
-  const components = Object.fromEntries(COMPONENTS.map(key => [key, blank('Not required by the application specification.')])) as ArchitectureArtifact['components'];
+  const components = Object.fromEntries(COMPONENTS.map(key => [key, blank('Not required by the application specification.')])) as unknown as ArchitectureArtifact['components'];
   if (architecture.frontend.value) components.frontend = chosen(label(architecture.frontend.value), 'The application specification locked or selected this frontend.', [requirement], 'A different frontend');
   if (architecture.backend.value) components.backend = chosen(label(architecture.backend.value), 'The application specification locked or selected this backend.', [requirement], 'A different backend');
   if (architecture.database.value) components.database = chosen(label(architecture.database.value), 'The application specification locked or selected this database.', [requirement], 'A different database');

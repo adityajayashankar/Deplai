@@ -1,62 +1,43 @@
 # DeplAI
 
-DeplAI is an engineering workspace for taking an application from source code to a reviewed, deployable AWS runtime. It brings together GitHub and local-project onboarding, security analysis and remediation, architecture review, cost estimation, Terraform generation, deployment operations, and tenant-specific UI customization.
+DeplAI turns a natural-language application request into a working application you can preview, improve, and download.
 
-The repository is a multi-service workspace. The primary application is the **Connector** (a Next.js application); it coordinates browser requests, identity, project ownership, and service-to-service calls. The **Agentic Layer** performs the long-running security, remediation, planning, Terraform, and AWS operations. The **Terraform Agent** is the authoritative Terraform generation and execution engine.
+You describe the product you want. DeplAI creates the application, runs it, evaluates the working result, automatically improves issues it discovers, and provides an interactive preview and the generated source code.
 
-## DeplAI at a glance
+The user chooses the product; DeplAI manages the implementation.
 
-### What we are
+---
 
-DeplAI is a human-controlled, source-aware engineering platform for moving an
-application from repository to a reviewed cloud runtime. It is not an
-unattended "deploy anything" agent: it combines deterministic checks, optional
-LLM assistance, observable workflows, and explicit approval before billable
-infrastructure changes.
+## What you can do
 
-### What we are solving
+- **Describe an application:** State who will use it, what workflows they need to complete, and how it should feel. DeplAI manages all implementation decisions.
+- **Watch DeplAI build it:** Follow real-time operational activity as DeplAI understands the product, plans data structures, and creates the application.
+- **Preview the running product:** Open a live interactive preview as soon as it becomes available to explore your application in real time.
+- **Let DeplAI evaluate and improve it:** DeplAI exercises key user journeys, inspects desktop and mobile views, and automatically repairs material issues in a self-healing build process.
+- **Request changes:** Continue refining the application in natural language without starting over. Previous versions remain preserved in history.
+- **Inspect generated source:** Browse the complete, clean source tree for any saved application version directly in the inspector.
+- **Download your codebase:** Export your application code in a clean archive, free of build caches or runtime secrets, ready to run anywhere.
 
-Application delivery usually spans disconnected tools and handoffs: repository
-access, security reports, remediation, architecture decisions, cost review,
-infrastructure code, deployment, and runtime operations. Context is lost at
-each boundary, and cloud changes can be made before the source code or plan has
-been understood. DeplAI keeps those steps tied to one project, its source
-signals, and its authenticated owner.
+---
 
-### Vision
+## Getting started
 
-Make secure cloud delivery understandable and repeatable for teams that do not
-want to stitch together a separate security, planning, IaC, and operations
-workflow for every project. The product direction is an explainable path from
-repository evidence to a production-ready decision, with people retaining
-control of source changes, pull requests, plans, credentials, and apply.
+1. Sign in to your DeplAI workspace.
+2. Open **Services → DeplAI Agent**.
+3. Describe the application you want to build and submit your request.
+4. Interact with the live preview as soon as it becomes available.
+5. Review automated checks and request adjustments using **Modify**.
+6. Download your source code whenever you are ready.
 
-## High-level architecture
+---
 
-### Frontend customization
+## Documentation
 
-![Frontend customization flow](docs/images/frontend-customization-architecture.png)
+- **[Client Guide](docs/guide/README.md)** — Polished product documentation embedded directly into the application at **Dashboard → Documentation** (`/dashboard/documentation`).
+- **[Engineering Handbook](docs/internal/README.md)** — Internal platform and operations handbook covering services, pipelines, environment configurations, and local development.
+- **[Technical Architecture](docs/technical-architecture.md)** — Engineering design specifications and service data flows.
 
-### Vulnerability detection and code remediation
-
-![Vulnerability detection and code remediation flow](docs/images/vulnerability-remediation-architecture.png)
-
-### Deployment workflow
-
-![Deployment workflow](docs/images/deployment-architecture.png)
-
-Read the documentation in this order:
-
-1. [Product overview](docs/product-overview.md) — users, problem, vision, goals, and current scope.
-2. [Technical architecture](docs/technical-architecture.md) — Level-1 system design, frameworks, data flows, and trust boundaries.
-3. [Agent architecture](docs/agent-architecture.md) — the detailed workflow, orchestration, validation, and fallback design.
-4. [Architecture and execution flows](docs/architecture.md) and the [API reference](docs/api-reference.md) — implementation-facing details.
-
-**Engineering handbook:** [docs/internal/](docs/internal/README.md) — services, pipelines, Compose/Caddy, env vars, and known gaps. Prefer this over older narratives when they disagree.
-
-**Client guide:** [docs/guide/](docs/guide/README.md) — dashboard Documentation (`/dashboard/documentation`). After editing, run `cd Connector && npm run docs:embed`.
-
-**Production deploy:** [deploy/README.md](deploy/README.md) — Caddy TLS, `docker-compose.production.yml`, and production env.
+---
 
 ## What the product supports today
 

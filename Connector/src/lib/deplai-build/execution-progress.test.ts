@@ -5,7 +5,7 @@ import path from 'node:path';
 import { createMemoryConversationDatabase } from './conversation-memory';
 import { createConversationService } from './conversation-service';
 import type { ConversationWorkspace, ExecutionProgress, ExecutionRecord } from './conversation-types';
-import { abandonStaleProgress, classifyLiveness, closeProgress, deriveExecutionPresentation, EXECUTION_LIVENESS, mergeAuthoritativeWorkspace, projectRelativePath, reduceProgress, seedExecutionProgress, signalFromNotice } from './execution-progress';
+import { abandonStaleProgress, classifyLiveness, closeProgress, deriveExecutionPresentation, EXECUTION_LIVENESS, mergeAuthoritativeWorkspace, noticeFromRuntime, projectRelativePath, reduceProgress, seedExecutionProgress, signalFromNotice } from './execution-progress';
 import { createProgressSession } from './execution-reporter';
 import { leaseOwned, releaseLease } from './execution-lease';
 
@@ -70,7 +70,7 @@ function workspace(overrides: Partial<ConversationWorkspace> = {}): Conversation
     clarifications: [],
     specs: [],
     executions: [],
-    files: {},
+    revisions: {},
     ...overrides,
   };
 }
@@ -260,7 +260,7 @@ test('failed execution diagnostics survive in the presentation', () => {
       diagnostics: {
         failure: { code: 'AGENT_NON_PROGRESS', message: 'Repeated the same action', taskId: 'task-database', specialist: 'database-architect', failedAt: iso(5000) },
         agentTraces: [{
-          taskId: 'task-database', specialist: 'database-architect', model: 'glm', runtime: 'pi-agent', modelCalls: 4,
+          taskId: 'task-database', specialist: 'database-architect', model: 'glm', runtime: 'legacy', modelCalls: 4,
           iterationsUsed: 4, maxIterations: 8, finishReasons: [], toolCallsUsed: 2, toolBudget: 10, inputTokens: 1, outputTokens: 1, totalTokens: 2,
           requestedOutputTokens: 1, effectiveOutputTokens: 1, capSource: 'internal', skillInjections: [], filesRead: ['database/schema.sql'], filesChanged: [],
           verification: 'NOT_RUN', verificationRuns: [], completionToolCalls: 0, completionRejections: 0, completionRejectionReasons: [], repeatedActionFingerprints: [],
@@ -378,4 +378,48 @@ test('execution progress is stored on the agent execution table', () => {
   assert.match(sql, /progress_json JSON NULL/);
   const script = readFileSync(path.resolve(process.cwd(), 'scripts/apply-build-migration.ts'), 'utf8');
   assert.match(script, /progress_json/);
+});
+
+test('a completed database task stays completed when the backend task fails', () => {
+  const tasks = [
+    { id: 'task-database', title: 'Create the database schema', specialist: 'database-architect', status: 'completed' as const },
+    { id: 'task-backend', title: 'Implement the FastAPI service', specialist: 'backend-engineer', status: 'running' as const },
+  ];
+  let current = progress({
+    checkpoint: 'implementing',
+    tasks: tasks.map(task => ({ ...task, activity: null, target: null, startedAt: at })),
+    activeTask: { id: 'task-backend', title: 'Implement the FastAPI service', specialist: 'backend-engineer', status: 'running', activity: 'editing_file', target: 'apps/api/main.py', startedAt: at },
+  });
+  const downgraded = reduceProgress(current, signalFromNotice(current, {
+    checkpoint: 'implementing',
+    activity: 'editing_file',
+    target: 'apps/api/main.py',
+    taskId: 'task-backend',
+    taskTitle: 'Implement the FastAPI service',
+    specialist: 'backend-engineer',
+    taskStatus: 'running',
+    tasks: [
+      { id: 'task-database', title: 'Create the database schema', specialist: 'database-architect', status: 'queued' },
+      { id: 'task-backend', title: 'Implement the FastAPI service', specialist: 'backend-engineer', status: 'running' },
+    ],
+  }, iso(1000), 'worker-a'));
+  current = downgraded.progress!;
+  assert.equal(current.tasks.find(task => task.id === 'task-database')?.status, 'completed');
+  const failed = closeProgress(current, {
+    executionId: current.executionId,
+    conversationId: current.conversationId,
+    specId: current.specId,
+    specVersion: 1,
+    status: 'failed',
+    at: iso(2000),
+    failure: { code: 'ITERATION_LIMIT', message: 'Agent task task-backend failed: ITERATION_LIMIT', taskId: 'task-backend', specialist: 'backend-engineer', lastActivity: null },
+  });
+  assert.equal(failed.tasks.find(task => task.id === 'task-database')?.status, 'completed');
+  assert.equal(failed.tasks.find(task => task.id === 'task-backend')?.status, 'failed');
+  const repairing = reduceProgress(current, signalFromNotice(current, noticeFromRuntime(
+    { id: 'task-backend', title: 'Implement the FastAPI service', specialist: 'backend-engineer' },
+    { kind: 'phase', phase: 'repairing' },
+  ), iso(1500), 'worker-a'));
+  assert.equal(repairing.progress?.tasks.find(task => task.id === 'task-database')?.status, 'completed');
+  assert.equal(repairing.progress?.tasks.find(task => task.id === 'task-backend')?.status, 'repairing');
 });
