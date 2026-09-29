@@ -1,23 +1,23 @@
 import { isBillingEnforced } from '@/lib/ai-platform/subscription-access';
 import { planIncludesFeature } from './plan-features';
 
-export type PaidOrganizationSubscription = {
+export type OrganizationAgentSubscription = {
   planId: string;
   status: string;
   cadence: string;
 } | null;
 
 /**
- * DeplAI Agent is a paid product feature. Plan names alone are insufficient:
- * owner-granted and trial access must not activate it before a paid upgrade is
- * fulfilled.
+ * DeplAI Agent follows the organization's active Starter or Pro entitlement,
+ * including an owner-granted complimentary tier. A displayed plan name alone
+ * is not sufficient; trials and inactive subscriptions remain locked.
  */
-export function hasPaidDeplaiAgentAccess(
-  subscription: PaidOrganizationSubscription,
+export function hasDeplaiAgentAccess(
+  subscription: OrganizationAgentSubscription,
   billingEnforced: boolean = isBillingEnforced(),
 ): boolean {
   if (!billingEnforced) return true;
   if (!subscription || subscription.status !== 'active') return false;
-  if (subscription.cadence !== 'monthly' && subscription.cadence !== 'yearly') return false;
+  if (subscription.cadence !== 'monthly' && subscription.cadence !== 'yearly' && subscription.cadence !== 'complimentary') return false;
   return planIncludesFeature(subscription.planId, 'deplai_agent', true);
 }

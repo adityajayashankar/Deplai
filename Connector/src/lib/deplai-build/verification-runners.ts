@@ -65,10 +65,10 @@ export function describeNodeTestOutcome(text: string, exitCode: number | null): 
     `FIRST FAILURE: ${failed.trim()}`,
     `ROOT ASSERTION: ${assertion}`,
   ];
-  // Node 22's TAP reporter renders thrown test errors as `error: 'message'`
-  // instead of an `Error: message` stack line. Preserve that exact verifier
-  // evidence so a bounded repair turn can quote and act on it.
-  const error = /(?:^|\n)\s*#?\s*error:\s*['"]([^'"\n]+)['"]/im.exec(normalized)?.[1]?.trim()
+  // Node 22's TAP reporter renders errors as either `error: 'message'` or a
+  // block scalar (`error: |-` followed by the message on the next line).
+  const tapError = /^\s*#?\s*error:\s*(?:(['"])(.+)\1|\|[-+]?\s*\n\s+([^\n]+))/im.exec(normalized);
+  const error = (tapError?.[2] ?? tapError?.[3])?.trim()
     ?? /\b(?:Error|TypeError|ReferenceError|SyntaxError): ([^\n]+)/.exec(normalized)?.[1]?.trim();
   if (error) lines.push(`ROOT ERROR: ${redactDiagnostic(error)}`);
   if (/must not clear values|setValues\(\{\}\)/.test(normalized)) {

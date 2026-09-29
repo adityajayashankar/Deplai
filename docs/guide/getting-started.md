@@ -6,7 +6,7 @@ This walkthrough takes you from a signed-in workspace to a running preview.
 
 Sign in with GitHub. GitHub is used for your DeplAI identity. Building an application from a description does not require connecting a repository.
 
-DeplAI Agent is included on paid Starter and Pro plans when billing is enforced. Open **Account → Billing** if the workspace asks you to upgrade.
+DeplAI Agent is included with an active Starter or Pro organization tier, whether purchased or granted by the DeplAI owner. Open **Account → Billing** if the workspace asks you to upgrade.
 
 ## 1. Open DeplAI Agent
 

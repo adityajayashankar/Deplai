@@ -204,6 +204,15 @@ test('a node test that forbids every setValues reset names the success-path form
   assert.match(digest, /FORM_VALUES_KEPT/);
 });
 
+test('Node 22 TAP errors preserve quoted and multiline verifier evidence', () => {
+  const quoted = describeNodeTestOutcome("not ok 1 - api\n  error: 'MISSING_DEPENDENCY_MARKER'\n", 1);
+  assert.match(quoted, /ROOT ERROR: MISSING_DEPENDENCY_MARKER/);
+  const multiline = describeNodeTestOutcome('not ok 1 - required\n  error: |-\n    schema check failed\n    1 !== 2\n', 1);
+  assert.match(multiline, /ROOT ERROR: schema check failed/);
+  const symbol = describeNodeTestOutcome("not ok 1 - fixture\n  error: \"AttributeError: module 'main' has no attribute 'get_conn_url'\"\n", 1);
+  assert.match(symbol, /module 'main' has no attribute 'get_conn_url'/);
+});
+
 test('an aborted transaction is the root when no earlier database exception exists', () => {
   const text = [
     'collected 1 item',

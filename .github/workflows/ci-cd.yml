@@ -40,6 +40,13 @@ jobs:
         run: python -m pip install --disable-pip-version-check pytest
       - name: Install Chromium for browser-backed Build checks
         run: npm run browsers:install
+      - name: Prepare pinned Build scanner images
+        run: |
+          docker version --format '{{.Server.Version}}'
+          docker pull zricethezav/gitleaks@sha256:0e99e8821643ea5b235718642b93bb32486af9c8162c8b8731f7cbdc951a7f46
+          docker pull bearer/bearer@sha256:054087ae504572bea7385f33c6a278571d03919fdc05f042c4de827b84ba2210
+          docker pull anchore/syft@sha256:678bfa565b60f747aac0f8e964fe5588a24445b8d0a480e91f6efd70020dfbb0
+          docker pull anchore/grype@sha256:ddf9e9f204049f3a4a0955ef70873cabab6a31432125ad4f20a490b54950a253
       - name: Lint changed Connector files
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}

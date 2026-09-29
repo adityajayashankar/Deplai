@@ -4,6 +4,10 @@ Live checkout is **Razorpay**. Stripe tables/columns and `Connector/src/lib/bill
 
 Seller snapshot: `BILLING_LEGAL_NAME`, `BILLING_GSTIN`, `BILLING_ADDRESS`, `BILLING_STATE_NAME` / `BILLING_STATE_CODE`. Buyer GSTIN on `billing_profiles`. Do not commit a real GSTIN.
 
+## DeplAI Agent access
+
+When billing is enforced, an active Starter or Pro organization entitlement unlocks DeplAI Agent. `getOrganizationSubscription()` resolves either a paid subscription or an active owner-granted complimentary tier; both the sidebar feature response and the build API guard use that effective subscription. Free, trialing, revoked, expired, and inactive access does not unlock it. Complimentary tiers do not grant wallet credits; those are managed separately.
+
 ## Plans (`FALLBACK_PLANS` / `billing_plans` seed)
 
 | Id | Display | USD / mo | Yearly | Paid credits | Bonus | Paid rollover |

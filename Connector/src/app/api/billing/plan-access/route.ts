@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth';
-import { getOrganizationPaidSubscription, getOrganizationSubscription } from '@/lib/billing/credits';
-import { hasPaidDeplaiAgentAccess } from '@/lib/billing/deplai-agent-entitlement';
+import { getOrganizationSubscription } from '@/lib/billing/credits';
+import { hasDeplaiAgentAccess } from '@/lib/billing/deplai-agent-entitlement';
 import { planDisplayName, unitsToCredits } from '@/lib/billing/credit-catalog';
 import {
   getOrganizationCreditBalance,
@@ -21,9 +21,8 @@ export async function GET(request: NextRequest) {
       permission: 'billing.read',
     });
     await reconcileOrganizationSubscriptionCredits(organization.id).catch(() => null);
-    const [subscription, paidSubscription, wallet] = await Promise.all([
+    const [subscription, wallet] = await Promise.all([
       getOrganizationSubscription(organization.id).catch(() => null),
-      getOrganizationPaidSubscription(organization.id).catch(() => null),
       getOrganizationCreditBalance(organization.id),
     ]);
     const planId = subscription?.planId || 'free';
@@ -43,7 +42,7 @@ export async function GET(request: NextRequest) {
       },
       features: {
         ...buildPlanFeatureMap(planId, isBillingEnforced()),
-        deplai_agent: hasPaidDeplaiAgentAccess(paidSubscription, isBillingEnforced()),
+        deplai_agent: hasDeplaiAgentAccess(subscription, isBillingEnforced()),
       },
     });
   } catch (error) {

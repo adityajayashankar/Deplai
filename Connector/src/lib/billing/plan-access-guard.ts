@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { isBillingEnforced } from '@/lib/ai-platform/subscription-access';
-import { getOrganizationPaidSubscription, getOrganizationSubscription } from '@/lib/billing/credits';
-import { hasPaidDeplaiAgentAccess } from '@/lib/billing/deplai-agent-entitlement';
+import { getOrganizationSubscription } from '@/lib/billing/credits';
+import { hasDeplaiAgentAccess } from '@/lib/billing/deplai-agent-entitlement';
 import { resolveBillingOrganization } from '@/lib/billing/organization-context';
 import type { SessionUser } from '@/lib/profile/store';
 import {
@@ -15,17 +15,14 @@ import {
 export async function resolveOrganizationPlanId(
   request: NextRequest,
   user: SessionUser,
-): Promise<{ organizationId: string; planId: string }> {
+): Promise<{ planId: string; subscription: Awaited<ReturnType<typeof getOrganizationSubscription>> }> {
   const organization = await resolveBillingOrganization({
     request,
     user,
     permission: 'billing.read',
   });
   const subscription = await getOrganizationSubscription(organization.id).catch(() => null);
-  return {
-    organizationId: organization.id,
-    planId: subscription?.planId || 'free',
-  };
+  return { planId: subscription?.planId || 'free', subscription };
 }
 
 export async function denyUnlessPlanFeature(
@@ -34,10 +31,9 @@ export async function denyUnlessPlanFeature(
   feature: PlanFeature,
 ): Promise<NextResponse | null> {
   if (!isBillingEnforced()) return null;
-  const { organizationId, planId } = await resolveOrganizationPlanId(request, user);
+  const { planId, subscription } = await resolveOrganizationPlanId(request, user);
   if (feature === 'deplai_agent') {
-    const paidSubscription = await getOrganizationPaidSubscription(organizationId);
-    if (!hasPaidDeplaiAgentAccess(paidSubscription, true)) {
+    if (!hasDeplaiAgentAccess(subscription, true)) {
       return planAccessDeniedResponse(feature);
     }
     return null;
