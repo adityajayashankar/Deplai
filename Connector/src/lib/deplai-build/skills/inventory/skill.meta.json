@@ -1,0 +1,7 @@
+{
+  "id": "inventory",
+  "version": 1,
+  "description": "Inventory product patterns: items and SKUs, stock movements in transactions, locations, suppliers, low-stock dashboard.",
+  "tags": ["inventory", "domain", "nextjs-v1"],
+  "sections": {}
+}

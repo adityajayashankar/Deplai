@@ -1,0 +1,24 @@
+{
+  "id": "docker",
+  "version": 2,
+  "description": "Dockerfiles, images, and compose services for container builds this repository already owns.",
+  "tags": ["docker", "containers"],
+  "sections": {
+    "performance-considerations": {
+      "priority": "normal",
+      "triggers": ["performance", "cache", "size", "slow"]
+    },
+    "debugging-strategy": {
+      "triggers": ["failure", "error", "exit", "unhealthy", "timeout", "crash"]
+    },
+    "dockerfile": {
+      "triggers": ["dockerfile", "image", "multistage", "base image"]
+    },
+    "compose-and-runtime": {
+      "triggers": ["compose", "healthcheck", "volume", "network", "preview"]
+    },
+    "secrets-and-users": {
+      "triggers": ["secret", "root", "permission", "user"]
+    }
+  }
+}

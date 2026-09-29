@@ -1,0 +1,24 @@
+{
+  "id": "celery",
+  "version": 2,
+  "description": "Celery tasks, retries, acknowledgements, and worker shutdown for an already selected Celery worker.",
+  "tags": ["celery", "queue", "python"],
+  "sections": {
+    "performance-considerations": {
+      "priority": "normal",
+      "triggers": ["performance", "concurrency", "prefetch", "slow"]
+    },
+    "debugging-strategy": {
+      "triggers": ["failure", "error", "retry", "timeout", "stuck"]
+    },
+    "tasks-and-idempotency": {
+      "triggers": ["task", "idempotency", "payload", "shared_task"]
+    },
+    "retries-and-acks": {
+      "triggers": ["retry", "ack", "visibility", "reject"]
+    },
+    "workers-and-beat": {
+      "triggers": ["worker", "beat", "schedule", "shutdown", "chord", "group"]
+    }
+  }
+}

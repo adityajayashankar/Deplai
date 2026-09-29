@@ -1,0 +1,36 @@
+{
+  "id": "fastapi",
+  "version": 2,
+  "description": "FastAPI routers, dependencies, Pydantic models, and database session boundaries for an already selected FastAPI service.",
+  "tags": ["fastapi", "python", "api"],
+  "sections": {
+    "performance-considerations": {
+      "priority": "normal",
+      "triggers": ["performance", "slow", "blocking", "latency"]
+    },
+    "debugging-strategy": {
+      "triggers": ["failure", "error", "exception", "bug", "timeout", "500"]
+    },
+    "routers-and-dependencies": {
+      "triggers": ["router", "route", "endpoint", "fastapi", "depends", "dependency"]
+    },
+    "models-and-validation": {
+      "triggers": ["pydantic", "schema", "validation", "response_model", "openapi", "contract", "model"]
+    },
+    "database-sessions": {
+      "triggers": ["session", "transaction", "sqlalchemy", "commit", "rollback", "database", "postgres", "postgresql", "persist"]
+    },
+    "auth-dependencies": {
+      "triggers": ["auth", "authentication", "token", "current_user", "permission", "bearer"]
+    },
+    "errors-and-lifespan": {
+      "triggers": ["exception", "lifespan", "middleware", "startup", "error", "httpexception", "fastapi"]
+    },
+    "background-work": {
+      "triggers": ["background", "backgroundtasks"]
+    },
+    "testing": {
+      "triggers": ["pytest", "testclient", "asyncclient", "test_api", "test"]
+    }
+  }
+}

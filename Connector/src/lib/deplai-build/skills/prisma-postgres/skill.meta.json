@@ -1,0 +1,12 @@
+{
+  "id": "prisma-postgres",
+  "version": 1,
+  "description": "Prisma 6 on PostgreSQL: schema conventions, relations, referential actions and deterministic preview seed data.",
+  "tags": ["prisma", "postgres", "database", "nextjs-v1"],
+  "sections": {
+    "common-failure-modes": {
+      "priority": "high",
+      "triggers": ["prisma", "p1012", "relation", "seed", "schema", "validate"]
+    }
+  }
+}

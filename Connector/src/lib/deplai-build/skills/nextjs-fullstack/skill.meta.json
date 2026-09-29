@@ -1,0 +1,12 @@
+{
+  "id": "nextjs-fullstack",
+  "version": 1,
+  "description": "Fixed-stack Next.js 16 App Router: Server Components with Prisma, Server Actions, Route Handlers, async request APIs.",
+  "tags": ["nextjs", "fullstack", "nextjs-v1"],
+  "sections": {
+    "common-failure-modes": {
+      "priority": "high",
+      "triggers": ["error", "failed", "build", "params", "decimal", "dynamic", "use client"]
+    }
+  }
+}

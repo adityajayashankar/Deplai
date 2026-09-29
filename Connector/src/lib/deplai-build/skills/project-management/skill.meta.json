@@ -1,0 +1,7 @@
+{
+  "id": "project-management",
+  "version": 1,
+  "description": "Project management product patterns: projects, status board, task assignment, due dates, progress dashboard.",
+  "tags": ["project-management", "domain", "nextjs-v1"],
+  "sections": {}
+}

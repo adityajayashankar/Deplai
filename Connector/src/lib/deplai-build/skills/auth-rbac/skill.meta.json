@@ -1,0 +1,30 @@
+{
+  "id": "auth-rbac",
+  "version": 2,
+  "description": "Server-side authentication, authorization, tenant scope, and session handling for the identity model this repository already uses.",
+  "tags": ["auth", "rbac", "session"],
+  "sections": {
+    "performance-considerations": {
+      "priority": "optional",
+      "triggers": ["performance", "slow", "cache"]
+    },
+    "debugging-strategy": {
+      "triggers": ["failure", "error", "401", "403", "bug", "unauthorized"]
+    },
+    "sessions-and-tokens": {
+      "triggers": ["session", "cookie", "token", "jwt", "refresh"]
+    },
+    "permissions": {
+      "triggers": ["permission", "role", "rbac", "policy"]
+    },
+    "tenancy-and-ownership": {
+      "triggers": ["tenant", "owner", "organization", "invite"]
+    },
+    "oauth-and-passwords": {
+      "triggers": ["oauth", "oidc", "password", "login", "callback"]
+    },
+    "revocation-and-audit": {
+      "triggers": ["revoke", "logout", "audit", "session"]
+    }
+  }
+}

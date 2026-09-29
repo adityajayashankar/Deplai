@@ -1,0 +1,39 @@
+{
+  "id": "react",
+  "version": 2,
+  "description": "React component boundaries, state ownership, effects, forms, and interaction states for an already selected React UI.",
+  "tags": ["react", "ui", "frontend"],
+  "sections": {
+    "performance-considerations": {
+      "priority": "normal",
+      "triggers": ["performance", "slow", "memo", "rerender", "virtual", "bundle"]
+    },
+    "debugging-strategy": {
+      "triggers": ["failure", "error", "exception", "bug", "stale", "timeout", "hydration"]
+    },
+    "component-boundaries": {
+      "triggers": ["component", "prop", "extract", "composition"]
+    },
+    "state-ownership": {
+      "triggers": ["state", "usestate", "store", "redux", "zustand", "context", "jotai"]
+    },
+    "effects": {
+      "triggers": ["effect", "useeffect", "subscription", "stale"]
+    },
+    "forms": {
+      "triggers": ["form", "input", "submit", "validation", "field"]
+    },
+    "lists-and-keys": {
+      "triggers": ["list", "key", "row", "table"]
+    },
+    "async-and-view-states": {
+      "triggers": ["loading", "empty", "suspense", "pending", "skeleton"]
+    },
+    "composition": {
+      "triggers": ["children", "slot", "compound"]
+    },
+    "server-and-client-boundaries": {
+      "triggers": ["use client", "server component", "hydration", "rsc"]
+    }
+  }
+}

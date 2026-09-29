@@ -1,0 +1,51 @@
+{
+  "id": "postgres",
+  "version": 2,
+  "description": "PostgreSQL schema, constraints, transactions, migrations, and query shape for an already selected Postgres database.",
+  "tags": ["postgres", "sql", "migrations"],
+  "sections": {
+    "performance-considerations": {
+      "priority": "normal",
+      "triggers": ["performance", "slow", "latency"]
+    },
+    "debugging-strategy": {
+      "triggers": ["failure", "error", "bug", "timeout", "deadlock"]
+    },
+    "schema-design": {
+      "triggers": ["schema", "table", "column", "entity", "migration", "postgres", "postgresql", "database", "persist"]
+    },
+    "constraints": {
+      "triggers": ["constraint", "unique", "foreign", "null", "check", "invariant"]
+    },
+    "indexes": {
+      "triggers": ["index", "explain", "seq scan", "slow query"]
+    },
+    "transactions": {
+      "triggers": ["transaction", "atomic", "rollback", "isolation", "deadlock", "migration", "postgres", "postgresql", "persist"]
+    },
+    "migrations": {
+      "triggers": ["migration", "backfill", "ddl", "alter table", "alembic", "prisma", "drizzle"]
+    },
+    "query-plans": {
+      "triggers": ["explain", "analyze", "seq scan", "plan"]
+    },
+    "locking-and-concurrency": {
+      "triggers": ["lock", "deadlock", "skip locked", "for update"]
+    },
+    "pagination": {
+      "triggers": ["pagination", "cursor", "keyset", "offset"]
+    },
+    "jsonb": {
+      "triggers": ["jsonb"]
+    },
+    "full-text-search": {
+      "triggers": ["full-text", "tsvector", "tsquery"]
+    },
+    "tenant-isolation": {
+      "triggers": ["tenant", "row level", "rls"]
+    },
+    "connection-pooling": {
+      "triggers": ["pool", "pgbouncer", "connection"]
+    }
+  }
+}

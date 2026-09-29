@@ -1,0 +1,24 @@
+{
+  "id": "bullmq",
+  "version": 2,
+  "description": "BullMQ queues, job identity, retries, and worker shutdown for an already selected BullMQ worker.",
+  "tags": ["bullmq", "queue", "redis"],
+  "sections": {
+    "performance-considerations": {
+      "priority": "normal",
+      "triggers": ["performance", "concurrency", "slow"]
+    },
+    "debugging-strategy": {
+      "triggers": ["failure", "error", "retry", "stuck", "timeout"]
+    },
+    "jobs-and-idempotency": {
+      "triggers": ["job", "idempotency", "payload", "jobid"]
+    },
+    "retries-and-failures": {
+      "triggers": ["retry", "backoff", "dead", "failed", "attempt"]
+    },
+    "workers-and-shutdown": {
+      "triggers": ["worker", "concurrency", "shutdown", "sigterm"]
+    }
+  }
+}

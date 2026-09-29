@@ -1,0 +1,33 @@
+{
+  "id": "accessibility",
+  "version": 2,
+  "description": "Keyboard, focus, semantics, names, forms, and dialog behavior for product UI.",
+  "tags": ["accessibility", "ui", "keyboard"],
+  "sections": {
+    "performance-considerations": {
+      "priority": "optional",
+      "triggers": ["performance", "virtual", "infinite"]
+    },
+    "debugging-strategy": {
+      "triggers": ["failure", "error", "bug", "axe", "violation"]
+    },
+    "semantics-and-names": {
+      "triggers": ["heading", "landmark", "name", "aria", "icon", "table", "label", "accessibility"]
+    },
+    "keyboard-and-focus": {
+      "triggers": ["keyboard", "focus", "tab", "skip", "modal", "inaccessible", "accessibility"]
+    },
+    "dialogs-and-menus": {
+      "triggers": ["dialog", "modal", "menu", "popover", "disclosure", "inaccessible"]
+    },
+    "forms-and-errors": {
+      "triggers": ["form", "label", "field", "invalid", "error"]
+    },
+    "status-and-live-regions": {
+      "triggers": ["live", "toast", "alert", "progress", "status"]
+    },
+    "contrast-and-motion": {
+      "triggers": ["contrast", "motion", "color", "zoom", "target"]
+    }
+  }
+}

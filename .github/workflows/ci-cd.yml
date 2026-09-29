@@ -33,6 +33,8 @@ jobs:
           cache: npm
           cache-dependency-path: Connector/package-lock.json
       - run: npm ci
+      - name: Install Chromium for browser-backed Build checks
+        run: npm run browsers:install
       - name: Lint changed Connector files
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}

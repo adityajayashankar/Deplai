@@ -1,0 +1,7 @@
+{
+  "id": "booking",
+  "version": 1,
+  "description": "Booking product patterns: services, availability slots, conflict-free booking, cancellations, admin schedule.",
+  "tags": ["booking", "domain", "nextjs-v1"],
+  "sections": {}
+}

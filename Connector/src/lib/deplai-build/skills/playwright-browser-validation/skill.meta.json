@@ -1,0 +1,7 @@
+{
+  "id": "playwright-browser-validation",
+  "version": 1,
+  "description": "Semantic, deterministic UI so Deplai's Playwright journey agent and layout checks can verify the product.",
+  "tags": ["playwright", "browser", "journeys", "nextjs-v1"],
+  "sections": {}
+}

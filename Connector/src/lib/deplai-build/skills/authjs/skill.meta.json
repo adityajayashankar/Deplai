@@ -1,0 +1,7 @@
+{
+  "id": "authjs",
+  "version": 1,
+  "description": "Auth.js v5 integration with the Deplai starter: credentials sign-in page, server-side protection, roles, sign-out.",
+  "tags": ["auth", "authjs", "next-auth", "nextjs-v1"],
+  "sections": {}
+}

@@ -1,0 +1,36 @@
+{
+  "id": "playwright",
+  "version": 2,
+  "description": "Browser-level Playwright flows, locators, waits, and screenshot evidence for an already running application.",
+  "tags": ["playwright", "browser", "qa"],
+  "sections": {
+    "performance-considerations": {
+      "priority": "optional",
+      "triggers": ["performance", "parallel", "slow"]
+    },
+    "debugging-strategy": {
+      "triggers": ["failure", "flake", "timeout", "bug", "retry"]
+    },
+    "locators": {
+      "triggers": ["locator", "selector", "role", "browser-qa", "test id"]
+    },
+    "waiting-and-readiness": {
+      "triggers": ["wait", "timeout", "ready", "navigation", "browser-qa"]
+    },
+    "assertions-and-flows": {
+      "triggers": ["assert", "flow", "browser-qa", "submit", "login"]
+    },
+    "auth-and-storage": {
+      "triggers": ["auth", "login", "cookie", "storage", "session"]
+    },
+    "network-and-console": {
+      "triggers": ["network", "console", "request", "websocket", "browser-qa"]
+    },
+    "screenshots-and-viewports": {
+      "triggers": ["screenshot", "viewport", "responsive", "visual", "mobile", "browser-qa"]
+    },
+    "flake-diagnosis": {
+      "triggers": ["flake", "retry", "timeout", "intermittent"]
+    }
+  }
+}

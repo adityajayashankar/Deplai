@@ -1,0 +1,24 @@
+{
+  "id": "redis",
+  "version": 2,
+  "description": "Redis keys, TTL, caching, locks, and rate limits for an already selected Redis instance.",
+  "tags": ["redis", "cache"],
+  "sections": {
+    "performance-considerations": {
+      "priority": "normal",
+      "triggers": ["performance", "slow", "memory", "eviction"]
+    },
+    "debugging-strategy": {
+      "triggers": ["failure", "error", "timeout", "bug"]
+    },
+    "caching": {
+      "triggers": ["cache", "invalidat", "stampede", "ttl"]
+    },
+    "locks-and-limits": {
+      "triggers": ["lock", "rate", "limit"]
+    },
+    "keys-and-data": {
+      "triggers": ["key", "ttl", "session", "pubsub"]
+    }
+  }
+}

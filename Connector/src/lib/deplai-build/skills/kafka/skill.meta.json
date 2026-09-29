@@ -1,0 +1,24 @@
+{
+  "id": "kafka",
+  "version": 2,
+  "description": "Kafka topics, keys, consumer groups, and offset handling for an already selected Kafka deployment.",
+  "tags": ["kafka", "events"],
+  "sections": {
+    "performance-considerations": {
+      "priority": "normal",
+      "triggers": ["performance", "lag", "throughput", "slow"]
+    },
+    "debugging-strategy": {
+      "triggers": ["failure", "error", "lag", "rebalance", "timeout"]
+    },
+    "topics-and-keys": {
+      "triggers": ["topic", "partition", "key", "ordering"]
+    },
+    "consumers-and-offsets": {
+      "triggers": ["consumer", "offset", "commit", "group", "idempotent"]
+    },
+    "delivery-and-schema": {
+      "triggers": ["schema", "dlq", "replay", "ack", "retention"]
+    }
+  }
+}

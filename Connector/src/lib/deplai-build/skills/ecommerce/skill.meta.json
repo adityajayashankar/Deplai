@@ -1,0 +1,7 @@
+{
+  "id": "ecommerce",
+  "version": 1,
+  "description": "Online store product patterns: storefront, catalog and filters, product detail, cookie cart, checkout order, product admin.",
+  "tags": ["ecommerce", "domain", "nextjs-v1"],
+  "sections": {}
+}

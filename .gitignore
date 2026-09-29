@@ -81,6 +81,9 @@ Terraform-generation-plan.md
 *.mjs
 *.map
 
+# DeplAI Build skill metadata is source consumed at runtime, not generated output.
+!Connector/src/lib/deplai-build/skills/**/skill.meta.json
+
 # Synthetic preview boundary proof harness source (not generated proof reports).
 !deploy/preview-proof/browser-proof.mjs
 !deploy/preview-runtime/browser-benchmark.mjs

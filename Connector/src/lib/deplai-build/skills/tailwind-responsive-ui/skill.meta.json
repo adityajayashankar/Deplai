@@ -1,0 +1,12 @@
+{
+  "id": "tailwind-responsive-ui",
+  "version": 1,
+  "description": "Tailwind CSS v4 product UI: layout, type scale, controls, responsive grids, empty/loading/error states.",
+  "tags": ["tailwind", "ui", "responsive", "nextjs-v1"],
+  "sections": {
+    "common-failure-modes": {
+      "priority": "high",
+      "triggers": ["overflow", "mobile", "layout", "responsive", "visual", "spacing"]
+    }
+  }
+}

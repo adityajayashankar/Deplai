@@ -1,0 +1,7 @@
+{
+  "id": "crm",
+  "version": 1,
+  "description": "CRM product patterns: contacts, companies, deal pipeline by stage, activity timeline, revenue dashboard.",
+  "tags": ["crm", "domain", "nextjs-v1"],
+  "sections": {}
+}

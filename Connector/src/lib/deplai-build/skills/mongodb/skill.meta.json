@@ -1,0 +1,27 @@
+{
+  "id": "mongodb",
+  "version": 2,
+  "description": "MongoDB document modeling, indexes, and atomic updates for an already selected MongoDB database.",
+  "tags": ["mongodb", "documents"],
+  "sections": {
+    "performance-considerations": {
+      "priority": "normal",
+      "triggers": ["performance", "slow", "explain"]
+    },
+    "debugging-strategy": {
+      "triggers": ["failure", "error", "bug", "timeout"]
+    },
+    "document-modeling": {
+      "triggers": ["embed", "reference", "schema", "document", "collection"]
+    },
+    "indexes-and-queries": {
+      "triggers": ["index", "query", "sort", "explain"]
+    },
+    "transactions-and-atomicity": {
+      "triggers": ["transaction", "atomic", "update", "upsert"]
+    },
+    "migrations": {
+      "triggers": ["migration", "backfill", "schema"]
+    }
+  }
+}

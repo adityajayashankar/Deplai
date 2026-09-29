@@ -1,0 +1,39 @@
+{
+  "id": "nextjs",
+  "version": 2,
+  "description": "Next.js router boundaries, data fetching, caching, and route handlers for the router this repository already uses.",
+  "tags": ["nextjs", "react", "frontend"],
+  "sections": {
+    "performance-considerations": {
+      "priority": "normal",
+      "triggers": ["performance", "bundle", "slow", "dynamic"]
+    },
+    "debugging-strategy": {
+      "triggers": ["failure", "error", "exception", "bug", "hydration", "timeout"]
+    },
+    "router-selection": {
+      "triggers": ["pages router", "app router", "pages/", "app/", "getserversideprops", "getstaticprops"]
+    },
+    "server-and-client-components": {
+      "triggers": ["use client", "server component", "rsc", "hydration"]
+    },
+    "layouts-and-routes": {
+      "triggers": ["layout", "route group", "dynamic", "loading.tsx", "not-found", "template"]
+    },
+    "data-fetching-and-caching": {
+      "triggers": ["fetch", "cache", "revalidate", "revalidation", "getserversideprops", "getstaticprops"]
+    },
+    "route-handlers": {
+      "triggers": ["route handler", "route.ts", "pages/api", "api route", "endpoint"]
+    },
+    "mutations-and-server-actions": {
+      "triggers": ["server action", "use server", "form action", "mutation"]
+    },
+    "metadata-and-assets": {
+      "triggers": ["metadata", "favicon", "opengraph", "next/image", "next/font"]
+    },
+    "middleware-and-request": {
+      "triggers": ["middleware", "cookie", "headers", "redirect", "matcher"]
+    }
+  }
+}

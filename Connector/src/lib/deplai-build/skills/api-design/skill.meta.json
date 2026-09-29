@@ -1,0 +1,33 @@
+{
+  "id": "api-design",
+  "version": 2,
+  "description": "HTTP resource design, status codes, validation, and compatibility for an API this architecture already selected.",
+  "tags": ["api", "http"],
+  "sections": {
+    "performance-considerations": {
+      "priority": "normal",
+      "triggers": ["performance", "slow", "n+1", "latency"]
+    },
+    "debugging-strategy": {
+      "triggers": ["failure", "error", "bug", "timeout", "500"]
+    },
+    "resources-and-methods": {
+      "triggers": ["resource", "endpoint", "route", "post", "patch", "delete"]
+    },
+    "validation-and-errors": {
+      "triggers": ["validation", "422", "400", "error", "schema"]
+    },
+    "auth-and-tenancy": {
+      "triggers": ["auth", "authentication", "permission", "tenant", "forbidden", "401", "403"]
+    },
+      "pagination-and-filters": {
+      "triggers": ["pagination", "paginated", "cursor", "filter", "sort", "page"]
+    },
+    "idempotency-and-concurrency": {
+      "triggers": ["idempotency", "concurrency", "conflict", "etag", "409"]
+    },
+    "compatibility": {
+      "triggers": ["version", "backward", "openapi", "breaking", "webhook"]
+    }
+  }
+}
