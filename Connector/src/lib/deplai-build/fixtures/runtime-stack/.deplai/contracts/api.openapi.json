@@ -1,0 +1,11 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Runtime proof API", "version": "0" },
+  "paths": {
+    "/health": { "get": { "responses": { "200": { "description": "Database is reachable" } } } },
+    "/login": { "post": { "responses": { "200": { "description": "Session token" } } } },
+    "/projects": { "get": { "responses": { "200": { "description": "Projects" } } }, "post": { "responses": { "200": { "description": "Created" } } } },
+    "/tasks": { "get": { "responses": { "200": { "description": "Tasks" } } }, "post": { "responses": { "200": { "description": "Created" } } } },
+    "/dashboard": { "get": { "responses": { "200": { "description": "Counts" } } } }
+  }
+}

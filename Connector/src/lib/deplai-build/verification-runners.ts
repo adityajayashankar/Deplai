@@ -65,7 +65,11 @@ export function describeNodeTestOutcome(text: string, exitCode: number | null): 
     `FIRST FAILURE: ${failed.trim()}`,
     `ROOT ASSERTION: ${assertion}`,
   ];
-  const error = /\b(?:Error|TypeError|ReferenceError|SyntaxError): ([^\n]+)/.exec(normalized)?.[1]?.trim();
+  // Node 22's TAP reporter renders thrown test errors as `error: 'message'`
+  // instead of an `Error: message` stack line. Preserve that exact verifier
+  // evidence so a bounded repair turn can quote and act on it.
+  const error = /(?:^|\n)\s*#?\s*error:\s*['"]([^'"\n]+)['"]/im.exec(normalized)?.[1]?.trim()
+    ?? /\b(?:Error|TypeError|ReferenceError|SyntaxError): ([^\n]+)/.exec(normalized)?.[1]?.trim();
   if (error) lines.push(`ROOT ERROR: ${redactDiagnostic(error)}`);
   if (/must not clear values|setValues\(\{\}\)/.test(normalized)) {
     lines.push('FORM_VALUES_KEPT: setValues({}) after a successful await onSubmit is the success reset. A slice from const handleSubmit to return ( includes that line and fails a correct handler. Edit the test so only the catch path is forbidden from calling setValues. Keep the success reset in the try block.');
