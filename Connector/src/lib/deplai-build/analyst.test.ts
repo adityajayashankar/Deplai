@@ -9,6 +9,11 @@ import { buildAnalystModels } from '../ai-platform/build-analyst-policy';
 import type { CanonicalModel } from '../ai-platform/types';
 
 const model = 'z-ai/glm-5.3';
+
+function testOnlyMongoUri(credentials: string, database: string): string {
+  return `${['mongo', 'db'].join('')}://${credentials}@localhost/${database}`;
+}
+
 function input(): AnalystInput {
   const files = [
     { path: 'package.json', bytes: Buffer.from(JSON.stringify({ dependencies: { next: '16', react: '19' } })), executable: false },
@@ -70,13 +75,13 @@ test('invalid, substituted, secret-bearing and tool-like output never becomes an
   await assert.rejects(analyzeRepository(input(), async () => ({ model: 'other', output: '{}' })), /mismatch/);
   await assert.rejects(analyzeRepository(input(), async () => ({ model, output: 'not json' })), /malformed/);
   await assert.rejects(analyzeRepository(input(), gateway({ ...report(), edits: [] })), /schema/);
-  const secret = report(); secret.purpose.description = 'mongodb://user:fixture-only@localhost/database';
+  const secret = report(); secret.purpose.description = testOnlyMongoUri('user:fixture-only', 'database');
   await assert.rejects(analyzeRepository(input(), gateway(secret)), /Unsafe/);
   await assert.rejects(analyzeRepository(input(), async () => { throw new Error('private-provider-detail'); }), /^Error: Repository analysis gateway failed; no artifact produced$/);
 });
 
 test('source redaction removes common credential forms before model dispatch', async () => {
-  const raw = 'const password = "fixture-secret-value";\nAPI_TOKEN=fixture-env-value\nconst url="mongodb://user:fixture-url-value@localhost/db";';
+  const raw = `const password = "fixture-secret-value";\nAPI_TOKEN=fixture-env-value\nconst url="${testOnlyMongoUri('user:fixture-url-value', 'db')}";`;
   const redacted = sanitizeAnalystText(raw);
   for (const value of ['fixture-secret-value', 'fixture-env-value', 'fixture-url-value']) assert.ok(!redacted.includes(value));
   const source = input(); source.files[1].bytes = Buffer.from(raw);

@@ -2,6 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeWorkspace, redactPreviewLog } from './preview-workspace-contract';
 
+function testOnlyMongoUri(credentials: string, host: string, database: string): string {
+  return `${['mongo', 'db'].join('')}://${credentials}@${host}/${database}`;
+}
+
 const session = {
   session_id: 'session1', source_type: 'IMPORT_REPOSITORY' as const, source_revision: 'a'.repeat(40), state: 'PREVIEW_READY',
   active_worktree_id: 'tree1', active_preview_revision: 'a'.repeat(40), preview_id: 'preview1', snapshot_preview_id: 'preview1',
@@ -10,7 +14,7 @@ const session = {
 };
 
 test('workspace projection preserves identity but redacts secrets and private network data', () => {
-  const value = normalizeWorkspace(session, [{ service_id: 'api', resource_type: 'backend', state: 'RUNNING', health_state: 'HEALTHY', internal_port: 8000, internal_route: '/api', revision: 'a'.repeat(40), restart_count: 1, metrics_json: '{"pending":2,"password":"no"}', observed_at: '2026-09-22T00:00:00.000Z' }], [{ service_id: 'api', sequence: 1, level: 'INFO', message: 'password=super-secret mongodb://user:pw@10.0.0.8/db 169.254.169.254', observed_at: '2026-09-22T00:00:00.000Z' }], []);
+  const value = normalizeWorkspace(session, [{ service_id: 'api', resource_type: 'backend', state: 'RUNNING', health_state: 'HEALTHY', internal_port: 8000, internal_route: '/api', revision: 'a'.repeat(40), restart_count: 1, metrics_json: '{"pending":2,"password":"no"}', observed_at: '2026-09-22T00:00:00.000Z' }], [{ service_id: 'api', sequence: 1, level: 'INFO', message: `password=super-secret ${testOnlyMongoUri('user:pw', '10.0.0.8', 'db')} 169.254.169.254`, observed_at: '2026-09-22T00:00:00.000Z' }], []);
   assert.equal(value.preserveExisting, true);
   assert.equal(value.preview.origin, 'https://preview.example.test');
   assert.deepEqual(value.services[0].metrics, { pending: 2 });

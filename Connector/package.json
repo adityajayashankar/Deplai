@@ -6,7 +6,7 @@
     "node": ">=22.19.0"
   },
   "scripts": {
-    "test:build": "tsx --test --test-skip-pattern preview-runtime.integration src/lib/deplai-build/*.test.ts src/features/deplai-build/agent-workspace/*.test.ts",
+    "test:build": "tsx --test --test-concurrency=1 --test-skip-pattern \"full-stack preview runtime proves persistence, authorization, and cleanup\" src/lib/deplai-build/*.test.ts src/features/deplai-build/agent-workspace/*.test.ts",
     "test:builder-v1": "tsx --test src/lib/deplai-build/stack/*.test.ts src/lib/deplai-build/agent-os/*.test.ts src/lib/deplai-build/workspace-tools/*.test.ts src/lib/deplai-build/v1/*.test.ts src/lib/deplai-build/browser/*.test.ts src/lib/deplai-build/critics/*.test.ts src/lib/deplai-build/worker/*.test.ts src/lib/deplai-build/conversation-modify.test.ts src/lib/deplai-build/revision-durability.test.ts",
     "test:builder-v1-integration": "tsx --test src/lib/deplai-build/v1/*.integration.ts src/lib/deplai-build/worker/*.integration.ts",
     "test:preview-runtime": "tsx --test src/lib/deplai-build/preview-runtime.integration.test.ts",

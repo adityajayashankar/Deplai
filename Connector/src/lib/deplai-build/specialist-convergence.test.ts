@@ -126,7 +126,7 @@ test('the FastAPI backend task receives implementation sections from each requir
   assert.match(report.text, /## Verification/);
   assert.match(report.text, /## Completion criteria/);
   assert.equal(api?.included.some(slug => ['resources-and-methods', 'validation-and-errors', 'auth-and-tenancy'].includes(slug)), true);
-  assert.equal(postgres?.included.some(slug => ['schema-design', 'transactions', 'constraints'].includes(slug)), true);
+  assert.equal(postgres?.included.includes('implementation-playbook'), true);
   const largest = Math.max(...report.injections.map(item => item.chars));
   assert.ok(largest < 12_000, `one skill used ${largest} characters`);
   assert.ok(report.text.length <= 20_000);

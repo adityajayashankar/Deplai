@@ -65,11 +65,20 @@ export function describeNodeTestOutcome(text: string, exitCode: number | null): 
     `FIRST FAILURE: ${failed.trim()}`,
     `ROOT ASSERTION: ${assertion}`,
   ];
+  const error = /\b(?:Error|TypeError|ReferenceError|SyntaxError): ([^\n]+)/.exec(normalized)?.[1]?.trim();
+  if (error) lines.push(`ROOT ERROR: ${redactDiagnostic(error)}`);
   if (/must not clear values|setValues\(\{\}\)/.test(normalized)) {
     lines.push('FORM_VALUES_KEPT: setValues({}) after a successful await onSubmit is the success reset. A slice from const handleSubmit to return ( includes that line and fails a correct handler. Edit the test so only the catch path is forbidden from calling setValues. Keep the success reset in the try block.');
   }
   lines.push('code: NODE_TEST_FAILED');
   return lines.join('\n').slice(0, 1_200);
+}
+
+function redactDiagnostic(value: string): string {
+  return value
+    .replace(/(?:mongodb(?:\+srv)?|postgres(?:ql)?):\/\/\S+/gi, '[redacted connection string]')
+    .replace(/\b(authorization|api[_-]?key|token|password|secret)\s*[:=]\s*[^\s,;]+/gi, '$1=[redacted]')
+    .slice(0, 400);
 }
 
 export function isTypedVerificationArgv(argv: readonly string[]): boolean {

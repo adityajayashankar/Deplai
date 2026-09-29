@@ -274,11 +274,11 @@ test('tasks receive only their own skills and those skills survive compaction', 
       step += 1;
       if (step === 1) return turn({ toolCalls: [{ id: 'r', name: 'read', arguments: { path: 'src/bulk.txt' } }] });
       assert.match(input.messages[0]?.content ?? '', /Constraints protect invariants/);
-      assert.match(input.messages[0]?.content ?? '', /# Skill postgres@2/);
-      assert.match(input.messages[0]?.content ?? '', /ACCEPTANCE_KEEP_MARKER/);
-      assert.equal(input.messages.map(message => message.content).join('\n').includes('BULK_CONTEXT_MARKER'), false);
-      if (input.messages.some(message => message.content.startsWith('Updated'))) return done('done');
-      return turn({ toolCalls: [{ id: 'w', name: 'write', arguments: { path: 'src/done.txt', content: 'export const done = true;\n' } }] });
+       assert.match(input.messages[0]?.content ?? '', /# Skill postgres@2/);
+       assert.match(input.messages[0]?.content ?? '', /ACCEPTANCE_KEEP_MARKER/);
+       assert.equal(input.messages.map(message => message.content).join('\n').includes('BULK_CONTEXT_MARKER'), false);
+       if (step >= 3) return done('done');
+       return turn({ toolCalls: [{ id: 'w', name: 'write', arguments: { path: 'src/done.txt', content: 'export const done = true;\n' } }] });
     } }, { compactionBytes: 2_500, executionId: 'exec-compact' });
     assert.equal(compactResult.status, 'completed', compactResult.code);
     assert.equal(compactResult.trace.resolvedSkills.join(','), 'postgres');

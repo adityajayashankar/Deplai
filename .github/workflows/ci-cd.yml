@@ -55,6 +55,8 @@ jobs:
       - run: npm run test:usage
       - run: npm run test:ai-platform
       - run: npm run test:build
+      - name: Run isolated preview runtime integration test
+        run: npm run test:preview-runtime
       - run: npm run test:deployment
       - run: npm run test:agentic-websocket
       - run: npm run test:docs

@@ -159,18 +159,41 @@ export function projectManagementAdapter(nonce: string): Record<string, StepHand
 
 async function signIn(page: Page, role: 'admin' | 'member'): Promise<void> {
   const account = FIXTURE_CREDENTIALS[role];
-  if (await page.getByLabel('Email').count()) {
-    await page.getByLabel('Email').fill(account.email);
+  const email = page.getByLabel('Email');
+  const currentUser = page.getByTestId('current-user');
+  if (!(await currentUser.isVisible())) {
+    // The Next.js fixture can stream its sign-in form after DOMContentLoaded.
+    // Waiting for it prevents a fresh context from skipping authentication.
+    await email.waitFor({ state: 'visible' });
+    await email.fill(account.email);
     await page.getByLabel('Password').fill(account.password);
+    const login = page.waitForResponse(response => new URL(response.url()).pathname === '/backend/login' && response.request().method() === 'POST');
     await page.getByRole('button', { name: 'Sign in' }).click();
+    const response = await login;
+    if (response.status() !== 200) throw new Error(`${role} login returned HTTP ${response.status()}.`);
   }
-  await page.getByTestId('current-user').waitFor();
+  await currentUser.waitFor();
 }
 
 async function compareDashboard(page: Page): Promise<{ ok: boolean; detail: string }> {
-  const pending = page.waitForResponse(response => response.url().includes('/backend/dashboard') && response.request().method() === 'GET' && response.ok());
   await page.getByRole('button', { name: 'Dashboard' }).click();
-  const data = await (await pending).json() as { projects: number; tasks: number; done: number; assigned: number };
+  // A dashboard navigation can use values already loaded by the client. Fetch the
+  // endpoint from the page so it uses the fixture's sessionStorage bearer token,
+  // instead of requiring a second navigation response that may not occur.
+  const result = await page.evaluate(async () => {
+    const token = sessionStorage.getItem('preview-token');
+    if (!token) return { status: 401, data: null };
+    const response = await fetch('/backend/dashboard', {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store',
+    });
+    return {
+      status: response.status,
+      data: response.ok ? await response.json() : null,
+    };
+  });
+  if (!result.data) return { ok: false, detail: `Dashboard API returned HTTP ${result.status}.` };
+  const data = result.data as { projects: number; tasks: number; done: number; assigned: number };
   try {
     await page.waitForFunction(`(expected) => {
       const text = (id) => document.querySelector('[data-testid="' + id + '"]')?.textContent ?? '';

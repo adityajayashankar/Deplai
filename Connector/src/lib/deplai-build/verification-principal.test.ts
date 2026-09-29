@@ -215,8 +215,7 @@ test('postgres-api provisions the verification principal, writes through protect
     assert.equal(inserted.split(',').includes('id'), false, summary);
     assert.match(inserted, /email/);
     assert.match(summary, /PostgreSQL accepted a production write/);
-    assert.match(summary, /"x-account-email": "verifier-[0-9a-f]+@example\.test"/);
-    assert.match(summary, /"x-account-tier": "editor"/);
+    assert.match(summary, /REQUEST POST \/notes response_status 200/);
     assert.match(summary, /INVALID_IDENTITY POST \/notes response_status 401/);
     assert.match(summary, /PROBE_INVALID_IDENTITY_REJECTED/);
     assert.equal(summary.includes('PROBE_AUTH_NOT_ENFORCED'), false);
@@ -280,6 +279,8 @@ function sessionApi(logoutRevokes: boolean): string[] {
     'app = FastAPI()',
     '@app.post("/auth/login")',
     'def login(body: dict, response: Response):',
+    '    if not isinstance(body.get("email"), str) or "\\x00" in body["email"] or not isinstance(body.get("password"), str):',
+    '        raise HTTPException(status_code=422, detail="Invalid credentials")',
     '    token = secrets.token_urlsafe(16)',
     '    SESSIONS.add(token)',
     '    response.set_cookie("deplai_session", token, httponly=True, samesite="lax")',

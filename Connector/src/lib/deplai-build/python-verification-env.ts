@@ -328,9 +328,9 @@ async function collectImports(root: string, apiRelative: string): Promise<Import
   for (const file of files) {
     const source = await readText(root, file.relative);
     if (!source) continue;
-    for (const module of modulesInSource(source)) {
-      if (IGNORED_IMPORTS.has(module) || local.has(module)) continue;
-      found.push({ module, file: file.relative });
+    for (const importName of modulesInSource(source)) {
+      if (IGNORED_IMPORTS.has(importName) || local.has(importName)) continue;
+      found.push({ module: importName, file: file.relative });
     }
   }
   return found;

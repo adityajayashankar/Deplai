@@ -154,12 +154,11 @@ function Inline({ text }: { text: string }) {
 export function GuideMarkdown({ markdown }: { markdown: string }) {
   const blocks = parseBlocks(markdown);
   const resolveHeadingId = createHeadingIdResolver();
-  let skippedTitle = false;
+  const firstTitleIndex = blocks.findIndex((block) => block.type === 'h1');
   return (
     <div className="space-y-6 text-[15px] leading-7 text-black">
       {blocks.map((block, index) => {
-        if (block.type === 'h1' && !skippedTitle) {
-          skippedTitle = true;
+        if (index === firstTitleIndex) {
           return null;
         }
         if (block.type === 'h1' || block.type === 'h2') {

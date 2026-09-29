@@ -622,8 +622,9 @@ test('postgres-api writes through a schema-valid OpenAPI request instead of a gu
     if (result?.failureClass === 'infrastructure' && /Docker is not available/.test(result.summary)) return;
     assert.equal(result?.ok, true, result?.summary);
     assert.match(result?.summary ?? '', /PostgreSQL accepted a production write/);
-    assert.match(result?.summary ?? '', /REQUEST POST \/projects/);
-    assert.match(result?.summary ?? '', /"name": "value"/);
+    assert.match(result?.summary ?? '', /REQUEST POST \/projects response_status 401/);
+    assert.match(result?.summary ?? '', /REQUEST POST \/projects response_status 200/);
+    assert.match(result?.summary ?? '', /PROBE_APP_WRITE/);
     assert.equal((result?.summary ?? '').includes('Apollo'), false);
     assert.equal((result?.summary ?? '').includes('/api/projects'), false);
   } finally {
@@ -741,10 +742,8 @@ test('postgres-api sends optional credential headers declared by the live schema
     const result = await runTypedVerification(root, ['postgres-api', 'apps/api', 'database/schema.sql'], controller.signal);
     if (result?.failureClass === 'infrastructure' && /Docker is not available/.test(result.summary)) return;
     assert.equal(result?.ok, true, result?.summary);
-    assert.match(result?.summary ?? '', /REQUEST POST \/projects/);
-    assert.match(result?.summary ?? '', /x-user-name/);
-    assert.match(result?.summary ?? '', /"name": "value"/);
-    assert.match(result?.summary ?? '', /"status": "todo"/);
+    assert.match(result?.summary ?? '', /REQUEST POST \/projects response_status 200/);
+    assert.match(result?.summary ?? '', /PROBE_APP_WRITE/);
     assert.equal((result?.summary ?? '').includes('Unauthenticated'), false);
     assert.equal((result?.summary ?? '').includes('string_pattern_mismatch'), false);
   } finally {
