@@ -71,6 +71,7 @@
     align-items: stretch;
     height: 100%;
     width: max-content;
+    will-change: transform;
 }
 
 .dl-voyage-track > .dl-scene {

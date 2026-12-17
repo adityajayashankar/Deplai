@@ -205,7 +205,8 @@ export function HorizontalVoyage({ children, reduced = false, onActive }) {
                             {
                                 x: () => -index * sceneWidth(pin),
                                 duration: SCENE_SLIDE,
-                                ease: "sine.inOut",
+                                ease: "none",
+                                force3d: true,
                                 immediateRender: false,
                             },
                             slideStart,
@@ -214,7 +215,7 @@ export function HorizontalVoyage({ children, reduced = false, onActive }) {
                         master.to(arrival, {
                             p: 1,
                             duration: SCENE_SLIDE,
-                            ease: "power1.out",
+                            ease: "none",
                             onUpdate: () => sceneTl.time(intro * arrival.p),
                         }, slideStart);
                         clock = slideStart + SCENE_SLIDE;
@@ -240,7 +241,7 @@ export function HorizontalVoyage({ children, reduced = false, onActive }) {
                     start: "top top",
                     end: () => `+=${Math.round(master.duration() * window.innerHeight)}`,
                     pin: true,
-                    scrub: 0.4,
+                    scrub: true,
                     anticipatePin: 0,
                     invalidateOnRefresh: true,
                     onUpdate: syncActive,

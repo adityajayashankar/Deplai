@@ -84,7 +84,8 @@ export default function HermitCrab() {
                 startle();
             }
         };
-        const onScroll = () => { paint(); startle(); };
+        const onScroll = () => { startle(); };
+        const onViewportScroll = () => { paint(); startle(); };
         const leave = () => { pointer = null; };
         const resize = () => {
             paint();
@@ -92,7 +93,6 @@ export default function HermitCrab() {
         const step = (now) => {
             frame = 0;
             if (document.hidden || motion.matches) { last = 0; return; }
-            measure();
             const dt = last ? Math.min((now - last) / 1000, .05) : 0;
             last = now;
             startle();
@@ -134,7 +134,7 @@ export default function HermitCrab() {
         window.addEventListener("scroll", onScroll, { passive: true });
         window.addEventListener("resize", resize);
         window.visualViewport?.addEventListener("resize", resize);
-        window.visualViewport?.addEventListener("scroll", onScroll);
+        window.visualViewport?.addEventListener("scroll", onViewportScroll);
         document.addEventListener("pointerleave", leave);
         document.addEventListener("visibilitychange", resume);
         motion.addEventListener("change", resume);
@@ -147,7 +147,7 @@ export default function HermitCrab() {
             window.removeEventListener("scroll", onScroll);
             window.removeEventListener("resize", resize);
             window.visualViewport?.removeEventListener("resize", resize);
-            window.visualViewport?.removeEventListener("scroll", onScroll);
+            window.visualViewport?.removeEventListener("scroll", onViewportScroll);
             document.removeEventListener("pointerleave", leave);
             document.removeEventListener("visibilitychange", resume);
             motion.removeEventListener("change", resume);
