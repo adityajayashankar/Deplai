@@ -118,7 +118,7 @@ export default function ScenePort() {
                             Start shipping →
                         </a>
                         <a className="dl-btn dl-btn-ghost" href="#load" data-testid="hero-cta-see-voyage">
-                            See the voyage ↓
+                            See the voyage →
                         </a>
                     </div>
                     <HeroConsole />

@@ -217,23 +217,23 @@
     color: var(--dl-mut);
     text-transform: uppercase;
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
 }
 
 .dl-port-scrollhint .line {
-    width: 1px;
-    height: 34px;
-    background: linear-gradient(180deg, var(--dl-cyan), transparent);
+    width: 42px;
+    height: 1px;
+    background: linear-gradient(90deg, var(--dl-cyan), transparent);
     animation: dl-scrollhint 1.8s ease-in-out infinite;
 }
 
 @keyframes dl-scrollhint {
-    0% { transform: scaleY(0); transform-origin: top; }
-    55% { transform: scaleY(1); transform-origin: top; }
-    56% { transform-origin: bottom; }
-    100% { transform: scaleY(0); transform-origin: bottom; }
+    0% { transform: scaleX(0); transform-origin: left; }
+    55% { transform: scaleX(1); transform-origin: left; }
+    56% { transform-origin: right; }
+    100% { transform: scaleX(0); transform-origin: right; }
 }
 
 /* ================= SCENE 02 — LOAD ================= */

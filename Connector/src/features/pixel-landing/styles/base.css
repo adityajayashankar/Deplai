@@ -55,6 +55,53 @@
     position: relative;
 }
 
+/* Pinned viewport. Vertical scroll eases this track sideways, one scene at a time. */
+.dl-voyage {
+    position: relative;
+    width: 100%;
+    height: 100vh;
+    height: 100svh;
+    overflow: hidden;
+    background: var(--dl-ink);
+}
+
+.dl-voyage-track {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    height: 100%;
+    width: max-content;
+}
+
+.dl-voyage-track > .dl-scene {
+    flex: 0 0 var(--dl-scene-w, 100vw);
+    width: var(--dl-scene-w, 100vw);
+    height: 100%;
+}
+
+.dl-voyage .dl-stage {
+    height: 100%;
+}
+
+.dl-reduced .dl-voyage {
+    height: auto;
+    overflow: visible;
+    background: transparent;
+}
+
+.dl-reduced .dl-voyage-track {
+    display: block;
+    width: auto;
+    height: auto;
+    transform: none !important;
+}
+
+.dl-reduced .dl-voyage-track > .dl-scene {
+    width: auto;
+    height: auto;
+    flex: none;
+}
+
 .dl-stage {
     position: relative;
     height: 100vh;

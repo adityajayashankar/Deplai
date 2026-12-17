@@ -9,7 +9,7 @@ export default function HeroConsole() {
         e.preventDefault();
         const cmd = val.trim().toLowerCase();
         if (/^(deplai\s+)?deploy$/.test(cmd) || cmd === "ship it") {
-            setHint({ text: "deploy accepted — course locked to production ↓", ok: true });
+            setHint({ text: "deploy accepted — course locked to production →", ok: true });
             setVal("");
             scrollToScene("destination");
         } else if (cmd) {

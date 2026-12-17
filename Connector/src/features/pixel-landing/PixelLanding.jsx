@@ -6,7 +6,7 @@ import "./styles/base.css";
 import "./styles/scenes-a.css";
 import "./styles/scenes-b.css";
 import "./styles/scenes-c.css";
-import { ScrollTrigger, useReducedMotion, scrollToScene } from "./components/ui";
+import { HorizontalVoyage, ScrollTrigger, useReducedMotion, scrollToScene } from "./components/ui";
 import "./styles/easter-eggs.css";
 import "./styles/navigation.css";
 import HermitCrab from "./components/HermitCrab";
@@ -29,7 +29,7 @@ function App() {
     const reduced = useReducedMotion();
 
     useEffect(() => {
-        if (reduced) return undefined;
+        if (!reduced) return undefined;
         const onScroll = () => {
             const y = window.scrollY + window.innerHeight * 0.5;
             for (const id of SCENE_IDS) {
@@ -45,11 +45,12 @@ function App() {
         };
         window.addEventListener("scroll", onScroll, { passive: true });
         onScroll();
-        const t = setTimeout(() => ScrollTrigger.refresh(), 2000);
-        return () => {
-            window.removeEventListener("scroll", onScroll);
-            clearTimeout(t);
-        };
+        return () => window.removeEventListener("scroll", onScroll);
+    }, [reduced]);
+
+    useEffect(() => {
+        const t = setTimeout(() => ScrollTrigger.refresh(), 1500);
+        return () => clearTimeout(t);
     }, [reduced]);
 
     useEffect(() => {
@@ -72,15 +73,17 @@ function App() {
             <Nav active={active} />
             <HermitCrab />
             <main>
-                <ScenePort />
-                <SceneLoad />
-                <SceneCourse />
-                <SceneCrew />
-                <SceneSecurity />
-                <SceneStorm />
-                <SceneDestination />
-                <SceneWatch />
-                <SceneFleet />
+                <HorizontalVoyage reduced={reduced} onActive={setActive}>
+                    <ScenePort />
+                    <SceneLoad />
+                    <SceneCourse />
+                    <SceneCrew />
+                    <SceneSecurity />
+                    <SceneStorm />
+                    <SceneDestination />
+                    <SceneWatch />
+                    <SceneFleet />
+                </HorizontalVoyage>
             </main>
             <Footer />
         </div>
