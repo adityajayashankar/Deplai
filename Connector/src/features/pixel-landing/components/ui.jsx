@@ -8,8 +8,10 @@ gsap.registerPlugin(ScrollTrigger, MotionPathPlugin, ScrollToPlugin);
 
 export { gsap, ScrollTrigger };
 
-/* One viewport of vertical scroll eases the voyage one scene sideways. */
-const SCENE_SLIDE = 0.9;
+/* Vertical scroll spent easing one scene aside. The arriving scene's
+   opening beats play during this slide, then the rest plays once it is centered. */
+const SCENE_SLIDE = 0.85;
+const SCENE_INTRO = 0.34;
 
 const VoyageContext = createContext(null);
 let voyageController = null;
@@ -81,8 +83,10 @@ export function scrollToScene(id) {
 
 export function useScene(ref, reduced, end, build) {
     const buildRef = useRef(build);
-    buildRef.current = build;
     const voyage = useContext(VoyageContext);
+    useLayoutEffect(() => {
+        buildRef.current = build;
+    }, [build]);
     useLayoutEffect(() => {
         if (reduced) return undefined;
         const el = ref.current;
@@ -114,13 +118,15 @@ export function useScene(ref, reduced, end, build) {
 }
 
 /* Vertical scrolling pins the viewport and eases the scenes sideways.
-   Each scene still plays in place; the handoff between scenes is the slide. */
+   Each arrival fades in while the scene is still sliding into place. */
 export function HorizontalVoyage({ children, reduced = false, onActive }) {
     const pinRef = useRef(null);
     const trackRef = useRef(null);
     const registry = useRef(new Map());
     const onActiveRef = useRef(onActive);
-    onActiveRef.current = onActive;
+    useLayoutEffect(() => {
+        onActiveRef.current = onActive;
+    }, [onActive]);
 
     const api = useMemo(
         () => ({
@@ -185,32 +191,47 @@ export function HorizontalVoyage({ children, reduced = false, onActive }) {
                 scenes.forEach((scene, index) => {
                     const sceneTl = gsap.timeline({ paused: true, defaults: { ease: "none" } });
                     inners.push(gsap.context(() => scene.build(sceneTl, scene.el), scene.el));
-                    const natural = sceneTl.duration();
+                    sceneTl.time(0);
+                    const natural = Math.max(sceneTl.duration(), 0.001);
+                    const intro = Math.min(SCENE_INTRO, natural * 0.22);
                     const hold = holdUnits(scene.end);
-                    if (natural > 0.001) sceneTl.timeScale(natural / hold);
-                    const occupied = natural > 0.001 ? natural / sceneTl.timeScale() : hold;
 
-                    master.addLabel(scene.id, clock);
-                    master.add(sceneTl, clock);
-                    sceneTl.paused(false);
-                    clock += occupied;
-
-                    if (index < scenes.length - 1) {
+                    if (index > 0) {
+                        const slideStart = clock;
+                        const arrival = { p: 0 };
                         master.fromTo(
                             track,
-                            { x: () => -index * sceneWidth(pin) },
+                            { x: () => -(index - 1) * sceneWidth(pin) },
                             {
-                                x: () => -(index + 1) * sceneWidth(pin),
+                                x: () => -index * sceneWidth(pin),
                                 duration: SCENE_SLIDE,
                                 ease: "sine.inOut",
                                 immediateRender: false,
                             },
-                            clock,
+                            slideStart,
                         );
-                        clock += SCENE_SLIDE;
+                        // Play only the opening beats while the scene is sliding in.
+                        master.to(arrival, {
+                            p: 1,
+                            duration: SCENE_SLIDE,
+                            ease: "power1.out",
+                            onUpdate: () => sceneTl.time(intro * arrival.p),
+                        }, slideStart);
+                        clock = slideStart + SCENE_SLIDE;
                     }
+
+                    const rest = { p: 0 };
+                    const restFrom = index === 0 ? 0 : intro;
+                    master.addLabel(scene.id, clock);
+                    master.to(rest, {
+                        p: 1,
+                        duration: hold,
+                        ease: "none",
+                        onUpdate: () => sceneTl.time(restFrom + (natural - restFrom) * rest.p),
+                    }, clock);
+                    clock += hold;
                 });
-                master.to({}, { duration: 0.28 }, clock);
+                master.to({}, { duration: 0.2 }, clock);
 
                 const trigger = ScrollTrigger.create({
                     id: "dl-voyage",
@@ -219,7 +240,7 @@ export function HorizontalVoyage({ children, reduced = false, onActive }) {
                     start: "top top",
                     end: () => `+=${Math.round(master.duration() * window.innerHeight)}`,
                     pin: true,
-                    scrub: 0.65,
+                    scrub: 0.4,
                     anticipatePin: 0,
                     invalidateOnRefresh: true,
                     onUpdate: syncActive,
